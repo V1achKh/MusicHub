@@ -1,0 +1,112 @@
+{
+  "source_sha256_at_start": {
+    "hub\\app.py": "8272055124c5b9766c1ccdf51dce9544f44dad6056942d163b50a7d9ad64ba32",
+    "hub\\imports.py": "70b1488a076da7e235b06640d74966d9b984e51dacb3b86311edd03597e9ff40",
+    "hub\\ingest.py": "72118d5e7bff8d68f6a4b4445f5bec2f61d79599b44fa58267f71e6de7a65294",
+    "hub\\navidrome.py": "68765c808ccfb653224d1be1a4d69a58e6bb6aa8080aec1603a02985ddf83a10",
+    "hub\\store.py": "bf60e6d64ad7532de25b1c6646092c1d0263235aad6a8829515443163c227c7d",
+    "hub\\__init__.py": "612c2e51d927088e82fdca82076bf73e0f546041717c851d4803bc0bd7c03d69",
+    "hub\\__main__.py": "94c6de9bf0ebc2de040fb1783d87298f6afcc3e2bfd8a8e2ac5f680b1d39686c"
+  },
+  "platform": "Windows-10-10.0.26300-SP0",
+  "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "workers": 4,
+  "requests_per_workload": 200,
+  "warmups": 20,
+  "observations": [
+    {
+      "size": 10000,
+      "workload": "search",
+      "count": 200,
+      "median_ms": 45.646100000000004,
+      "p95_ms": 63.9286,
+      "p99_ms": 67.9209,
+      "throughput_rps": 85.26998523853244,
+      "hub_peak_rss_kib": null,
+      "synthetic_seed_elapsed_s": 1.4154018000117503,
+      "fts": true,
+      "p95_target_ms": 150,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 10000,
+      "workload": "recommend",
+      "count": 200,
+      "median_ms": 150.2098,
+      "p95_ms": 179.5995,
+      "p99_ms": 340.2064,
+      "throughput_rps": 25.86707469046113,
+      "hub_peak_rss_kib": null,
+      "synthetic_seed_elapsed_s": 1.4154018000117503,
+      "fts": true,
+      "p95_target_ms": 500,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 50000,
+      "workload": "search",
+      "count": 200,
+      "median_ms": 46.29595,
+      "p95_ms": 71.917,
+      "p99_ms": 95.6027,
+      "throughput_rps": 81.0490371393832,
+      "hub_peak_rss_kib": null,
+      "synthetic_seed_elapsed_s": 6.111544599989429,
+      "fts": true,
+      "p95_target_ms": 250,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 50000,
+      "workload": "recommend",
+      "count": 200,
+      "median_ms": 425.15875,
+      "p95_ms": 481.5893,
+      "p99_ms": 540.3364,
+      "throughput_rps": 9.41487905926569,
+      "hub_peak_rss_kib": null,
+      "synthetic_seed_elapsed_s": 6.111544599989429,
+      "fts": true,
+      "p95_target_ms": 1000,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 100000,
+      "workload": "search",
+      "count": 200,
+      "median_ms": 49.4234,
+      "p95_ms": 86.7178,
+      "p99_ms": 128.081,
+      "throughput_rps": 74.03280489813147,
+      "hub_peak_rss_kib": null,
+      "synthetic_seed_elapsed_s": 12.252934999996796,
+      "fts": true,
+      "p95_target_ms": 400,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 100000,
+      "workload": "recommend",
+      "count": 200,
+      "median_ms": 763.9569,
+      "p95_ms": 895.4701,
+      "p99_ms": 989.5854,
+      "throughput_rps": 5.224782335958877,
+      "hub_peak_rss_kib": null,
+      "synthetic_seed_elapsed_s": 12.252934999996796,
+      "fts": true,
+      "p95_target_ms": 2000,
+      "meets_latency_budget": true
+    }
+  ],
+  "errors": [],
+  "source_sha256_at_end": {
+    "hub\\app.py": "8272055124c5b9766c1ccdf51dce9544f44dad6056942d163b50a7d9ad64ba32",
+    "hub\\imports.py": "70b1488a076da7e235b06640d74966d9b984e51dacb3b86311edd03597e9ff40",
+    "hub\\ingest.py": "72118d5e7bff8d68f6a4b4445f5bec2f61d79599b44fa58267f71e6de7a65294",
+    "hub\\navidrome.py": "68765c808ccfb653224d1be1a4d69a58e6bb6aa8080aec1603a02985ddf83a10",
+    "hub\\store.py": "bf60e6d64ad7532de25b1c6646092c1d0263235aad6a8829515443163c227c7d",
+    "hub\\__init__.py": "612c2e51d927088e82fdca82076bf73e0f546041717c851d4803bc0bd7c03d69",
+    "hub\\__main__.py": "94c6de9bf0ebc2de040fb1783d87298f6afcc3e2bfd8a8e2ac5f680b1d39686c"
+  }
+}

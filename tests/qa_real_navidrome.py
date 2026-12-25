@@ -37,7 +37,49 @@ def unused_port():
         return sock.getsockname()[1]
 
 
-def run(navidrome, ffmpeg):
+def browser_playback(browser_path, hub, token, nd, private_key, title):
+    from playwright.sync_api import sync_playwright
+
+    allowed = {urllib.parse.urlsplit(url).netloc for url in (hub, nd)}
+    blocked = []
+
+    def local_only(route):
+        if urllib.parse.urlsplit(route.request.url).netloc in allowed:
+            route.continue_()
+        else:
+            blocked.append(True)
+            route.abort()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path)
+        try:
+            page = browser.new_page()
+            page.route('**/*', local_only)
+            page.set_default_timeout(10000)
+            page.goto(hub)
+            page.get_by_label('Токен доступа').fill(token)
+            page.get_by_role('button', name='Подключиться', exact=True).click()
+            page.get_by_role('link', name='Настройки', exact=True).click()
+            page.get_by_label('Адрес Navidrome').fill(nd)
+            page.get_by_label('Личный API-ключ Navidrome').fill(private_key)
+            page.get_by_role('button', name='Сохранить до закрытия страницы').click()
+            page.get_by_text('Настройки плеера сохранены в памяти.').wait_for()
+            page.get_by_role('link', name='Медиатека', exact=True).click()
+            page.get_by_role('button', name='Треки', exact=True).click()
+            track = page.locator('article').filter(has_text=title)
+            track.get_by_role('button', name='Слушать', exact=True).click()
+            page.wait_for_function("""origin => {
+                const player = document.querySelector('audio');
+                return player.currentSrc.startsWith(origin + '/rest/stream.view?') &&
+                    player.currentTime > 0.1 && !player.error;
+            }""", arg=nd)
+            assert not blocked, 'Unexpected non-local browser request'
+        finally:
+            browser.close()
+    print('PASS: Chrome decoded and played the native Navidrome FLAC through the production web UI.')
+
+
+def run(navidrome, ffmpeg, browser=None):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def fetch(url, *, data=None, headers=None, raw=False, method=None):
@@ -156,6 +198,8 @@ def run(navidrome, ffmpeg):
 
         stream = fetch(nd + "/rest/stream.view?" + sub_args(id=remote_ids[0]), raw=True)
         assert stream == (state / "music" / "fixture0.flac").read_bytes(), "Direct stream is not the own fixture"
+        if browser:
+            browser_playback(browser, hub, token, nd, private_key, titles[0])
         rec = fetch(hub + "/v1/recommendations", data={"mode": "next", "limit": 2}, headers=hub_headers)
         aid = reference[titles[0]]["album_id"]
         assert any(it["album"]["id"] == aid for it in rec["items"])
@@ -200,9 +244,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--navidrome", required=True, help="Installed official executable, not an URL")
     p.add_argument("--ffmpeg", default="ffmpeg", help="Installed FFmpeg executable")
+    p.add_argument("--browser", help="Chromium executable for optional production web playback check (requires Playwright)")
     args = p.parse_args()
     binary = shutil.which(args.navidrome)
     ffmpeg_bin = shutil.which(args.ffmpeg)
     if not binary or not ffmpeg_bin:
         p.error("Verify the Navidrome and ffmpeg executable paths; no installer is bundled.")
-    run(str(pathlib.Path(binary).resolve()), str(pathlib.Path(ffmpeg_bin).resolve()))
+    run(str(pathlib.Path(binary).resolve()), str(pathlib.Path(ffmpeg_bin).resolve()), args.browser)

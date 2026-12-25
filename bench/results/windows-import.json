@@ -1,0 +1,34 @@
+{
+  "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "sqlite": "3.45.1",
+  "overlap": 0.7,
+  "results": [
+    {
+      "size_per_source": 10000,
+      "canonical": 13000,
+      "source_rows": 20000,
+      "two_sources": 7000,
+      "batches": 2,
+      "merge_seconds": 4.354,
+      "total_seconds": 5.08
+    },
+    {
+      "size_per_source": 50000,
+      "canonical": 65000,
+      "source_rows": 100000,
+      "two_sources": 35000,
+      "batches": 2,
+      "merge_seconds": 25.411,
+      "total_seconds": 29.174
+    },
+    {
+      "size_per_source": 100000,
+      "canonical": 130000,
+      "source_rows": 200000,
+      "two_sources": 70000,
+      "batches": 2,
+      "merge_seconds": 54.543,
+      "total_seconds": 61.943
+    }
+  ]
+}

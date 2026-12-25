@@ -167,7 +167,12 @@ def stable_list(items):
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=True
-    def __init__(self,address,app): self.app=app;self.slots=threading.BoundedSemaphore(32);super().__init__(address,Handler)
+    def __init__(self,address,app):
+        self.app=app
+        self.slots=threading.BoundedSemaphore(32)
+        if ':' in address[0]:
+            self.address_family=socket.AF_INET6
+        super().__init__(address,Handler)
     def process_request(self,request,client_address):
         if not self.slots.acquire(blocking=False):
             with contextlib.suppress(OSError):request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -190,7 +195,8 @@ def main(argv=None):
         nd=Navidrome()
     else:nd=Navidrome(os.getenv('NAVIDROME_URL',''),os.getenv('NAVIDROME_API_KEY',''),os.getenv('NAVIDROME_OWNER',''),args.allow_http or os.getenv('MUSICHUB_ALLOW_HTTP')=='1')
     app=App(args.data_dir,token,args.demo,nd,None if args.demo else args.managed_dir,args.upload_max_bytes);server=Server((args.host,args.port),app)
-    print(f'MusicHub listening at http://{args.host}:{args.port}/ (demo={args.demo}); press Ctrl-C to stop',flush=True)
+    url_host=f'[{args.host}]' if server.address_family==socket.AF_INET6 else args.host
+    print(f'MusicHub listening at http://{url_host}:{server.server_port}/ (demo={args.demo}); press Ctrl-C to stop',flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:server.server_close();app.close()

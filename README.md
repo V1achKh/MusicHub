@@ -13,8 +13,10 @@ python3 -m hub --demo --data-dir ./demo-data --port 8080
 
 ```powershell
 # Windows PowerShell (установленный Python 3.11+)
-py -m hub --demo --data-dir ./demo-data --port 8080
+python -m hub --demo --data-dir ./demo-data --port 8080
 ```
+
+Если Python доступен через Windows Launcher, вместо `python` можно использовать `py -3`.
 
 Откройте **http://127.0.0.1:8080**. Токен деморежима `demo-token` (не секрет, допустим только в локальном демо). Веб-клиент не требует сборки. Попробуйте открыть альбом, проиграть технический сигнал, поставить оценку, получить рекомендации и создать демо-плейлист. В демо нет настоящих обращений к потоковым сервисам: реальные credentials Navidrome из окружения игнорируются, MusicBrainz и получение разрешённых файлов выключены. Демо хранит свои данные отдельно; не передавайте ему рабочую директорию медиасервера.
 
@@ -59,3 +61,5 @@ python3 -B bench/run.py --lang all --size 100 --repeat 1 --queries 32 --masks 2 
 ```
 
 Требования инструментов для бенча и Gradle — в их README. Фактически выполненные тесты, версия реализации, результаты реального smoke и то, что не подтверждено, перечислены в `docs/verification.md`. Контракты — `docs/integration-contract.md`; весь исходный план — `docs/architecture-v7.md`; источники данных и лицензии — `DATA_SOURCES.md`, `THIRD_PARTY.md`.
+
+[Локальная проверка под Windows и сравнение с облачными замерами](docs/windows-verification.md).

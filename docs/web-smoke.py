@@ -38,6 +38,7 @@ def main(url):
         expect(page.get_by_text("Оценка сохранена.",exact=True)).to_be_visible()
         page.get_by_role("button",name="Слушать",exact=True).first.click();expect(page.locator("#dock")).to_be_visible()
         expect(page.locator("audio")).to_have_attribute("src",__import__("re").compile(r"^blob:"))
+        page.wait_for_function("() => document.querySelector('audio').currentTime > 0.1")
         page.locator("#stop").click()
         page.get_by_role("link",name="Медиатека",exact=True).click();page.get_by_role("button",name="Треки",exact=True).click()
         page.get_by_role("searchbox",name="Поиск в медиатеке").fill("No such synthetic fixture "+uuid.uuid4().hex)

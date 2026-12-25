@@ -1,4 +1,4 @@
-import json, tempfile, threading, unittest, urllib.parse, http.server, os, sys, pathlib, subprocess, time, urllib.request, urllib.error
+import concurrent.futures, json, tempfile, threading, unittest, urllib.parse, http.server, os, sys, pathlib, subprocess, time, urllib.request, urllib.error
 from hub.store import Store
 from hub.navidrome import Navidrome,RemoteError
 
@@ -64,6 +64,38 @@ class NavidromeTests(unittest.TestCase):
         with self.store.db() as c:self.assertEqual(c.execute('SELECT available FROM tracks WHERE navidrome_id=\'500\'').fetchone()[0],0)
 
 class EntrypointTests(unittest.TestCase):
+    def test_http_demo_ipv6_loopback(self):
+        import socket
+        try:
+            with socket.socket(socket.AF_INET6) as sock:
+                sock.bind(('::1', 0))
+        except OSError:
+            self.skipTest('IPv6 loopback is unavailable')
+
+        env=dict(os.environ, HUB_TOKEN='demo-token')
+        with tempfile.TemporaryDirectory() as data:
+            with subprocess.Popen(
+                [sys.executable, '-m', 'hub', '--demo', '--host', '::1', '--port', '0', '--data-dir', data],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as process:
+                try:
+                    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+                        line=pool.submit(process.stdout.readline)
+                        try:
+                            output=line.result(timeout=10)
+                        finally:
+                            if not line.done():
+                                process.kill()
+                    self.assertRegex(output, r'^MusicHub listening at http://\[::1\]:[1-9][0-9]*/ ')
+                    url=output.split()[3]
+                    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with opener.open(url+'v1/health', timeout=5) as response:
+                        self.assertTrue(json.load(response)['demo'])
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                        process.wait(timeout=5)
+
     def test_http_demo(self):
         with tempfile.TemporaryDirectory() as d:
             import socket

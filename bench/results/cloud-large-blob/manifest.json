@@ -1,0 +1,120 @@
+{
+  "config": {
+    "lang": "all",
+    "size": "10000",
+    "repeat": 3,
+    "queries": 32,
+    "masks": 2,
+    "http_requests": 32,
+    "concurrency": "1,4,16",
+    "delay_ms": "0,30,100",
+    "blob_mib": 250,
+    "seed": 26027,
+    "ops": "hash,upload",
+    "out": "cloud-large-blob"
+  },
+  "versions": {
+    "python": "3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]",
+    "sqlite_runtime": "3.46.1",
+    "C": "cc (Debian 14.2.0-19) 14.2.0",
+    "go": "go version go1.25.0 linux/amd64",
+    "rust": "rustc 1.89.0 (29483883e 2025-08-04)"
+  },
+  "system": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "arch": "x86_64",
+    "cpus_visible": 9,
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "memory_reported": "10206448 kB"
+  },
+  "source_sha256": {
+    "common/bridge.c": "1d3dbb845da36f042d3bfce6a7149f56cf5901f7c589eacc3268720d5319f126",
+    "common/bridge.h": "8facbb936da215cbd13ddaedc5ff98f25f318bbf877505939f0a1a5df8052e62",
+    "common/generate.py": "42aff61b72232ea8debdd8826c241d573de36d53344736539d07c71d61edd875",
+    "common/query.sql": "d5a2657cac71849c98868b0551ef785e11ef8dddc0228907337538d7cd526d94",
+    "common/schema.sql": "d2196f90e58e9df147dc068cf78bfad2174d35f213f4439e2a72a2991d01602c",
+    "python/main.py": "f057e609b12d078a26663be8a35a9e98b12de433886c0beeb4e1eba39b6103f0",
+    "rust/main.rs": "1fd2fa0ba25a7efb31f78fb187d608d0942354191fc600416d46664112a7e512",
+    "go/main.go": "0f9a7ae13218081b2c22f29f5125a64488a579734366b11e8d038a4b1a78907a",
+    "run.py": "575b151f7663e6e1063582af9144b8a270a5411d4c28bf80de9304fb5bb2666e"
+  },
+  "binary_bytes": {
+    "go": 8104440,
+    "rust": 3955136
+  },
+  "fixtures": {
+    "10000": {
+      "n": 10000,
+      "seed": 26027,
+      "queries": 32,
+      "masks": 2,
+      "blob_mib": 250,
+      "fixture_sqlite_version": "3.46.1",
+      "explain": [
+        [
+          8,
+          0,
+          0,
+          "SCAN search VIRTUAL TABLE INDEX 0:M2"
+        ],
+        [
+          13,
+          0,
+          0,
+          "SEARCH r USING INTEGER PRIMARY KEY (rowid=?)"
+        ],
+        [
+          27,
+          0,
+          0,
+          "USE TEMP B-TREE FOR ORDER BY"
+        ]
+      ],
+      "fixture_sha256": {
+        "blob.bin": "cc7f451a21037c81d93b187a39c23d38df91403f55e1c76086ec140ecb527db2",
+        "imports.tsv": "85a43ea49d0f0fd1ae976e310415a9c366f0c14704d5967a5bf2f750f21d5821",
+        "tracks.tsv": "0c1cdeabe13d8e086b19bafb14e071460f094d990277fbf11f8c17688640eb0f",
+        "catalog.sqlite": "cc80bbffed82403953549beeba08d3bfb7c5ccb585ead43b061ba83391ad1356"
+      },
+      "expected": {
+        "search": "185105142",
+        "cold-search": "7441105",
+        "upload": "cc7f451a21037c81d93b187a39c23d38df91403f55e1c76086ec140ecb527db2",
+        "import": "13000",
+        "rank": "45727",
+        "hash": "cc7f451a21037c81d93b187a39c23d38df91403f55e1c76086ec140ecb527db2"
+      },
+      "imported_keys_sha256": "a78f3b786ce0316e88a77ca05033f995d1b3e9d1deb3377ede2cf1eab61ba3bf"
+    }
+  },
+  "order": [
+    "10000.1.rust.upload.2.0",
+    "10000.1.rust.upload.1.0",
+    "10000.1.go.upload.2.0",
+    "10000.1.python.hash.1.0",
+    "10000.1.rust.hash.1.0",
+    "10000.1.go.hash.1.0",
+    "10000.1.python.upload.1.0",
+    "10000.1.go.upload.1.0",
+    "10000.1.python.upload.2.0",
+    "10000.2.python.upload.1.0",
+    "10000.2.python.hash.1.0",
+    "10000.2.go.upload.2.0",
+    "10000.2.python.upload.2.0",
+    "10000.2.rust.upload.2.0",
+    "10000.2.rust.hash.1.0",
+    "10000.2.go.hash.1.0",
+    "10000.2.go.upload.1.0",
+    "10000.2.rust.upload.1.0",
+    "10000.3.rust.upload.1.0",
+    "10000.3.rust.upload.2.0",
+    "10000.3.go.upload.1.0",
+    "10000.3.go.upload.2.0",
+    "10000.3.python.upload.2.0",
+    "10000.3.rust.hash.1.0",
+    "10000.3.python.upload.1.0",
+    "10000.3.python.hash.1.0",
+    "10000.3.go.hash.1.0"
+  ],
+  "errors": []
+}

@@ -1,0 +1,112 @@
+{
+  "source_sha256_at_start": {
+    "hub/__main__.py": "942f9d9fbb6b6d78640d9e074182b2d9d4be04f397db37664e326a240222ea33",
+    "hub/app.py": "8272055124c5b9766c1ccdf51dce9544f44dad6056942d163b50a7d9ad64ba32",
+    "hub/navidrome.py": "1968e9533f480a33c819e8b24439dfd3386c2c8b06f0e9b61d86c6355cb1e57e",
+    "hub/ingest.py": "72118d5e7bff8d68f6a4b4445f5bec2f61d79599b44fa58267f71e6de7a65294",
+    "hub/store.py": "bf60e6d64ad7532de25b1c6646092c1d0263235aad6a8829515443163c227c7d",
+    "hub/__init__.py": "612c2e51d927088e82fdca82076bf73e0f546041717c851d4803bc0bd7c03d69",
+    "hub/imports.py": "70b1488a076da7e235b06640d74966d9b984e51dacb3b86311edd03597e9ff40"
+  },
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]",
+  "workers": 4,
+  "requests_per_workload": 200,
+  "warmups": 20,
+  "observations": [
+    {
+      "size": 10000,
+      "workload": "search",
+      "count": 200,
+      "median_ms": 13.8899875,
+      "p95_ms": 29.414851,
+      "p99_ms": 79.718684,
+      "throughput_rps": 241.29806923720622,
+      "hub_peak_rss_kib": 23136,
+      "synthetic_seed_elapsed_s": 0.40243350600007943,
+      "fts": true,
+      "p95_target_ms": 150,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 10000,
+      "workload": "recommend",
+      "count": 200,
+      "median_ms": 89.113945,
+      "p95_ms": 206.77649,
+      "p99_ms": 286.509554,
+      "throughput_rps": 38.41430678594332,
+      "hub_peak_rss_kib": 27148,
+      "synthetic_seed_elapsed_s": 0.40243350600007943,
+      "fts": true,
+      "p95_target_ms": 500,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 50000,
+      "workload": "search",
+      "count": 200,
+      "median_ms": 14.066178,
+      "p95_ms": 26.695382,
+      "p99_ms": 57.486316,
+      "throughput_rps": 248.7190601541755,
+      "hub_peak_rss_kib": 25200,
+      "synthetic_seed_elapsed_s": 3.2341598030000114,
+      "fts": true,
+      "p95_target_ms": 250,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 50000,
+      "workload": "recommend",
+      "count": 200,
+      "median_ms": 401.7201185,
+      "p95_ms": 959.106147,
+      "p99_ms": 1243.237557,
+      "throughput_rps": 8.167516443425564,
+      "hub_peak_rss_kib": 41020,
+      "synthetic_seed_elapsed_s": 3.2341598030000114,
+      "fts": true,
+      "p95_target_ms": 1000,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 100000,
+      "workload": "search",
+      "count": 200,
+      "median_ms": 18.9358675,
+      "p95_ms": 51.985471,
+      "p99_ms": 94.918314,
+      "throughput_rps": 166.67002798446188,
+      "hub_peak_rss_kib": 28164,
+      "synthetic_seed_elapsed_s": 10.325602820999848,
+      "fts": true,
+      "p95_target_ms": 400,
+      "meets_latency_budget": true
+    },
+    {
+      "size": 100000,
+      "workload": "recommend",
+      "count": 200,
+      "median_ms": 589.2889594999999,
+      "p95_ms": 1013.850869,
+      "p99_ms": 1218.885832,
+      "throughput_rps": 6.33634385781907,
+      "hub_peak_rss_kib": 56272,
+      "synthetic_seed_elapsed_s": 10.325602820999848,
+      "fts": true,
+      "p95_target_ms": 2000,
+      "meets_latency_budget": true
+    }
+  ],
+  "errors": [],
+  "source_sha256_at_end": {
+    "hub/__main__.py": "942f9d9fbb6b6d78640d9e074182b2d9d4be04f397db37664e326a240222ea33",
+    "hub/app.py": "8272055124c5b9766c1ccdf51dce9544f44dad6056942d163b50a7d9ad64ba32",
+    "hub/navidrome.py": "1968e9533f480a33c819e8b24439dfd3386c2c8b06f0e9b61d86c6355cb1e57e",
+    "hub/ingest.py": "72118d5e7bff8d68f6a4b4445f5bec2f61d79599b44fa58267f71e6de7a65294",
+    "hub/store.py": "bf60e6d64ad7532de25b1c6646092c1d0263235aad6a8829515443163c227c7d",
+    "hub/__init__.py": "612c2e51d927088e82fdca82076bf73e0f546041717c851d4803bc0bd7c03d69",
+    "hub/imports.py": "70b1488a076da7e235b06640d74966d9b984e51dacb3b86311edd03597e9ff40"
+  }
+}

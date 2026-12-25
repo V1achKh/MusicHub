@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><meta name="referrer" content="no-referrer">
+<title>MusicHub · Моя фонотека</title>
+<link rel="stylesheet" href="/styles.css"><script defer src="/app.js"></script></head>
+<body>
+<a class="skip" href="#content">Перейти к содержимому</a>
+<div class="shell">
+<aside class="rail">
+<a href="#today" class="brand" aria-label="MusicHub, на главную"><span class="brand-icon" aria-hidden="true">◉</span> MusicHub</a>
+<div class="rail-title">Личная фонотека</div>
+<nav id="menu" aria-label="Разделы">
+<a href="#today">Обзор</a><a href="#library">Медиатека</a><a href="#discovery">Внешний поиск</a><a href="#collection">Коллекция</a><a href="#manage">Импорт и файлы</a><a href="#settings">Настройки</a>
+</nav>
+<div class="rail-foot"><span class="dot"></span> Личный сервер</div>
+</aside>
+<main id="content" tabindex="-1">
+<header><div class="eyebrow">MUSICHUB <span>/</span> LISTENING ROOM</div><span id="connection" class="pill">Подключение…</span></header>
+<div id="screen" aria-busy="true"><p>Загружаем фонотеку…</p></div>
+</main></div>
+<section id="dock" aria-label="Локальный плеер" hidden><div class="now-mark" aria-hidden="true">◉</div><div class="now-copy"><strong id="now-title"></strong><small id="now-artist"></small></div><button id="back-track" type="button" aria-label="Предыдущий трек">⏮</button><button id="next-track" type="button" aria-label="Следующий трек">⏭</button><audio id="audio" controls preload="none"></audio><button id="stop" type="button" aria-label="Закрыть плеер">Закрыть</button></section>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="modal"><div id="modal-body"></div><form method="dialog" class="modal-foot"><button>Закрыть</button></form></dialog>
+<noscript>Для работы локального веб-клиента включите JavaScript. Внешние скрипты не используются.</noscript>
+</body></html>

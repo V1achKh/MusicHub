@@ -1,0 +1,9 @@
+# Explicit operator opt-in, only after rights/official file delivery terms verified.
+# Merge manually with compose.yaml; the default deployment has no acquisition enabled.
+services:
+  hub:
+    environment:
+      MUSICHUB_ACQUISITION_ENABLED: "1"
+      MUSICHUB_ACQUISITION_MANIFEST: /policy/approved-assets.json
+    volumes:
+      - ${MUSICHUB_ACQUISITION_MANIFEST_HOST:?path to validated operator manifest}:/policy/approved-assets.json:ro

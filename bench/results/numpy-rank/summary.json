@@ -1,0 +1,14 @@
+{
+  "numpy": "2.3.5",
+  "fixture_seed": 26027,
+  "size": 100000,
+  "masks": 16,
+  "repeat": 3,
+  "latency_ms_median": 1.9695859999999998,
+  "per_run_total_ms": [
+    38.378757,
+    30.63207,
+    31.789351999999997
+  ],
+  "passed": true
+}

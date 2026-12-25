@@ -1,0 +1,12 @@
+{
+  "schema_version": 1, "snapshot_id": "synthetic-demo-1", "as_of": "2026-01-02T00:00:00Z",
+  "history_opt_in": false, "completed_album_ids": ["seed"], "completed_artist_ids": [],
+  "albums": [
+    {"id":"seed","artist_id":"a","year":2001,"genres":["ambient","jazz"],"playable":true,"source":"synthetic"},
+    {"id":"next","artist_id":"b","year":2002,"genres":["jazz","ambient"],"playable":true,"source":"synthetic"},
+    {"id":"noise","artist_id":"c","year":1980,"genres":["noise"],"playable":true,"source":"synthetic"},
+    {"id":"external","artist_id":"d","year":2003,"genres":["ambient"],"playable":false,"source":"synthetic"}
+  ],
+  "ratings": [{"album_id":"seed","stars":5,"at":"2026-01-01T00:00:00Z","source":"user"}],
+  "events":[]
+}

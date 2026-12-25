@@ -1,0 +1,32 @@
+services:
+  navidrome:
+    image: ${NAVIDROME_IMAGE:-navidrome/navidrome:0.66.0}
+    user: "${MUSIC_UID:-1000}:${MUSIC_GID:-1000}"
+    environment:
+      ND_LOGLEVEL: info
+    ports:
+      - "127.0.0.1:4533:4533"
+    volumes:
+      - ./state/navidrome:/data
+      - ${MUSIC_ROOT:?set a path to your lawful own library}:/music/original:ro
+      - ./state/managed:/music/managed:ro
+    restart: unless-stopped
+  hub:
+    build: .
+    user: "${MUSIC_UID:-1000}:${MUSIC_GID:-1000}"
+    environment:
+      HUB_TOKEN: ${HUB_TOKEN:?set a private token}
+      NAVIDROME_URL: http://navidrome:4533
+      NAVIDROME_API_KEY: ${NAVIDROME_API_KEY:-}
+      NAVIDROME_OWNER: ${NAVIDROME_OWNER:-}
+      MUSICHUB_ALLOW_HTTP: "1"
+      MUSICHUB_ACQUISITION_ENABLED: "0"
+      MUSICHUB_MUSICBRAINZ_CONTACT: ${MUSICHUB_MUSICBRAINZ_CONTACT:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./state/hub:/data
+      - ./state/managed:/managed
+    depends_on:
+      - navidrome
+    restart: unless-stopped

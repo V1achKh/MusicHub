@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "sources": [{"id":"example","enabled":false,"allow_direct_download":false,"terms_url":"https://assets.example.invalid/terms","terms_version":"fixture-only","verified_at":"2000-01-01T00:00:00Z","expires_at":"2000-01-02T00:00:00Z","hosts":["assets.example.invalid"]}],
+  "assets": [{"source_id":"example","asset_id":"technical-silence","permission_id":"example-proof","approved":false,"rights":"owner-controlled","license":"Illustration only; not a grant","recording_evidence":"replace with proof of sound recording rights","composition_evidence":"replace with proof of composition rights","evidence":"operator-reviewed evidence","attribution":"Rights holder","permitted_scope":["download","private-storage"],"verified_at":"2000-01-01T00:00:00Z","expires_at":"2000-01-02T00:00:00Z","file_url":"https://assets.example.invalid/technical-silence.wav","title":"Technical silence","artist":"Example","size":16044,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]
+}

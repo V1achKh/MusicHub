@@ -1,5 +1,6 @@
 import os
 from unittest import TestCase, mock
+from urllib.parse import parse_qs, urlsplit
 import providers as p
 
 MID = "33ada738-e362-457f-9408-3f211db4377f"
@@ -24,7 +25,9 @@ class MetadataTests(TestCase):
         self.assertEqual(a["items"][0]["official_url"], "https://musicbrainz.org/recording/"+MID)
         self.assertNotIn("tags",a["items"][0]); self.assertNotIn("ratings",a["items"][0])
         self.assertEqual(a["next_cursor"],"1")
-        self.assertTrue(remote.call_args.args[0].startswith("https://musicbrainz.org/ws/2/recording/?"))
+        url = urlsplit(remote.call_args.args[0])
+        self.assertEqual((url.scheme, url.netloc, url.path), ("https", "musicbrainz.org", "/ws/2/recording/"))
+        self.assertEqual(parse_qs(url.query), {"fmt":["json"], "query":["Example?artist"], "limit":["10"], "offset":["0"]})
         self.assertEqual(p.discover("example?artist"), a)
         remote.assert_called_once()
         with self.assertRaises(p.ProviderError) as ctx: p.discover("Another")

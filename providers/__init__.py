@@ -144,7 +144,7 @@ def discover(query, source="musicbrainz", limit=10, *, entity="recording", curso
     if not contact:
         raise ProviderError("Внешний поиск выключен: нужен контакт владельца для MusicBrainz.", 503, "source_disabled")
     key = (query.casefold(), entity, limit, offset)
-    url = f"{MB}/ws/2/{entity}/?" + parse.urlencode({"fmt":"json","query":query,"dismax":"true","limit":limit,"offset":offset})
+    url = f"{MB}/ws/2/{entity}/?" + parse.urlencode({"fmt":"json","query":query,"limit":limit,"offset":offset})
     # One shared limiter per Hub process. Don't create queues of sleeping HTTP threads.
     with _lock:
         now = time.monotonic()

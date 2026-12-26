@@ -166,3 +166,11 @@ def discover(query, source="musicbrainz", limit=10, *, entity="recording", curso
         _cache.move_to_end(key)
         while len(_cache)>128: _cache.popitem(last=False)
     return copy.deepcopy(result)
+
+
+def album_candidates(year):
+    # Release year and primary type are core fields. No local names, ratings,
+    # history or user-supplied Lucene expressions are sent for this feature.
+    year = min(9997,max(3,int(year)))
+    return discover(f'primarytype:album AND firstreleasedate:[{year-2}-01-01 TO {year+2}-12-31]',
+                    limit=30,entity='release-group')['items']

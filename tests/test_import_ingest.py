@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from imports import parse, Index
 from hub.imports import ImportService
 from hub.ingest import IngestService
+from hub.store import Store
 from ingest.acquire_worker import approved_addresses, validate_request
 class TinyStore:
     def __init__(self):
@@ -21,8 +22,11 @@ def silent_wav():
     with wave.open(f,"wb") as w:w.setparams((1,2,8000,0,"NONE",""));w.writeframes(bytes(16000))
     return f.getvalue()
 class ImportTests(unittest.TestCase):
-    def setUp(self):self.ds=TinyStore();self.s=ImportService(self.ds)
-    def tearDown(self):self.ds.c.close()
+    def setUp(self):
+        self.root=tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.ds=Store(Path(self.root.name)/'test.sqlite3')
+        self.s=ImportService(self.ds)
     def batch(self,p,items):
         return self.s.preview(dict(provider=p,source_account_key="home",filename="library.json",content=json.dumps(items)))
     def test_native_spotify_shapes(self):
@@ -44,13 +48,13 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(len(self.s.collection()["items"]),1)
         self.s.resolve(b,"0",{"track_id":None});self.s.commit(b);self.assertEqual(len(self.s.collection()["items"]),2)
     def test_playlist_positions_and_repeated_entries(self):
-        self.ds.upsert_track(self.ds.c,dict(id="t",title="Test",artist="A",album="B",duration=43,available=1))
+        with self.ds.db() as c:self.ds.upsert_track(c,dict(id="t",title="Test",artist="A",album="B",duration=43,available=1))
         i={"id":"ext","title":"Test","artist":"A","album":"B","duration_ms":43000}
         b=self.batch("spotify",{"playlists":[{"name":"P","items":[i,i]}]});self.s.commit(b["batch_id"])
         playlist=self.s.playlists()["items"][0];self.assertEqual(self.s.playlist_tracks(playlist["id"]),["t","t"]);self.assertEqual(self.s.wishlist()["items"],[])
     def test_invalid_export_does_not_create_batch(self):
         with self.assertRaises(ValueError):self.batch("spotify",[dict(title="")])
-        self.assertEqual(0,self.ds.c.execute("SELECT COUNT(*) FROM im_batch").fetchone()[0])
+        with self.ds.read() as c:self.assertEqual(0,c.execute("SELECT COUNT(*) FROM im_batch").fetchone()[0])
     def test_live_and_studio_not_merged(self):
         r=Index([{"id":"a","artist":"A","title":"T (Live)","duration":12}]).lookup({"artist":"A","title":"T","duration_ms":12000});self.assertIsNone(r["track_id"])
 class IngestTests(unittest.TestCase):

@@ -16,3 +16,14 @@ Uploads: POST `/v1/uploads` JSON `{filename,size}` -> `{id,status}`; PUT `/v1/up
 ML: `python3 ml/worker.py build <snapshot.json> <artifact.json>`; details and schema in `docs/ml-worker.md`. Hub snapshots use versioned IDs, current catalog/profile epoch, permitted local rows and user feedback. Worker returns `playable` and `discovery` candidates under a versioned schema; Hub validates and activates. Model artifacts only own/synthetic/authorized open data.
 
 Errors `{error:string,code:string}` + HTTP status. Fixtures exclude credentials, protected audio and HomeMusic code; external functionality depends on documented configuration and permissions.
+## Пагинация коллекции и желаемого
+
+`GET /v1/me/collection` и `GET /v1/me/wishlist` возвращают `items` и `next_cursor`. По умолчанию выдаётся до 50 записей. `limit` принимает от 1 до 100. Параметры `q`, `sort`, `source`, `status` применяются на сервере. `q` ищет нормализованный префикс исполнителя, названия или альбома. `sort` принимает `artist`, `title` и `album`, `status` — `available`, `wishlist` или `unmatched`. В желаемом `unmatched` относится к сохранённым внешним метаданным. Для следующей страницы передайте `cursor=next_cursor` с теми же фильтрами. После изменения каталога или фильтров запросите первую страницу заново. Старый клиент Android из `v0.1.0` требует обновления, чтобы листать эти страницы.
+
+## Отзыв доступа Navidrome
+
+После обнаружения отказа авторизации на Navidrome маршруты Hub с Bearer возвращают `403 access_denied`. Для восстановления доступны запуск синхронизации и ограниченный ответ о её статусе. Чтение и изменение настройки истории, удаление истории, диагностика `health` и `config` остаются доступны. Каталог открывается после успешной синхронизации с заново авторизованным Navidrome.
+
+## Поиск новых исполнителей
+
+`POST /v1/recommendations` принимает `include_discovery: true` при явном запросе пользователя. Поле `items` по-прежнему содержит локальные рекомендации. Поля `discovery` и `discovery_status` содержат внешние метаданные и состояние запроса к MusicBrainz. Элементы `discovery` имеют `playable: false` и ведут на карточку справочника. Демо и сервер без настроенного адреса контакта MusicBrainz внешних запросов не выполняют.

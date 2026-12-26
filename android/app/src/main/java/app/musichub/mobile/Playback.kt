@@ -101,19 +101,46 @@ fun scheduleFlush(ctx:Context){
 }
 class OutboxWorker(ctx:Context, params:WorkerParameters):CoroutineWorker(ctx,params){
     override suspend fun doWork():Result=withContext(Dispatchers.IO){
-        val p=Vault(applicationContext).get() ?: return@withContext Result.success()
+        val vault=Vault(applicationContext)
+        val p=vault.get() ?: return@withContext Result.success()
+        val controls=applicationContext.getSharedPreferences("controls",0)
+        if(controls.getBoolean("outbox_auth",false))return@withContext Result.success()
         val dao=HubDB.get(applicationContext).dao();val api=Api(p)
-        try {
-            while(!isStopped){val pending=dao.first();if(pending.isEmpty())break
-                for(item in pending){
-                    if (item.path!="/v1/me/playback/events" || applicationContext.getSharedPreferences("controls",0).getBoolean("history",false)) {
+        while(!isStopped){
+            val pending=dao.first()
+            if(pending.isEmpty())break
+            for(item in pending){
+                ensureActive()
+                if(isStopped || vault.get()!=p)return@withContext Result.success()
+                val historyEvent=item.path=="/v1/me/playback/events"
+                try {
+                    if(!historyEvent || controls.getBoolean("history",false)) {
                         api.req(item.method,item.path,JSONObject(item.json))
                     }
-                    dao.done(item.key,item.at)
+                    dao.done(item.key,item.at,item.json)
+                }catch(e:HTTPError){
+                    when(outboxAction(e.status,e.code,historyEvent)){
+                        OutboxAction.RETRY -> return@withContext Result.retry()
+                        OutboxAction.REAUTHORIZE -> {
+                            if(vault.get()==p)controls.edit().putBoolean("outbox_auth",true).commit()
+                            return@withContext Result.success()
+                        }
+                        OutboxAction.REJECT -> {
+                            if(historyEvent && e.code=="forbidden")dao.done(item.key,item.at,item.json)
+                            else dao.rejectPending(item,e.status)
+                        }
+                    }
+                }catch(e:org.json.JSONException){
+                    // A malformed queued payload cannot succeed on retry.
+                    dao.rejectPending(item,400)
+                }catch(e:IllegalArgumentException){
+                    dao.rejectPending(item,400)
+                }catch(e:java.io.IOException){
+                    return@withContext Result.retry()
                 }
-            };Result.success()
-        }catch(e:HTTPError){ if(e.status==429 || e.status>=500)Result.retry() else Result.failure() }
-        catch(e:java.io.IOException){Result.retry()}
+            }
+        }
+        Result.success()
     }
 }
 /** Files are always obtained from the user's configured Navidrome or its own demo.

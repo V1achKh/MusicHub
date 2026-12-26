@@ -63,3 +63,7 @@ python3 -B bench/run.py --lang all --size 100 --repeat 1 --queries 32 --masks 2 
 Требования инструментов для бенча и Gradle — в их README. Фактически выполненные тесты, версия реализации, результаты реального smoke и то, что не подтверждено, перечислены в `docs/verification.md`. Контракты — `docs/integration-contract.md`; весь исходный план — `docs/architecture-v7.md`; источники данных и лицензии — `DATA_SOURCES.md`, `THIRD_PARTY.md`.
 
 [Локальная проверка под Windows и сравнение с облачными замерами](docs/windows-verification.md).
+
+[Актуальные архивы Windows и Linux](https://github.com/V1achKh/MusicHub/releases). Для домашнего сервера см. [развёртывание](docs/deployment.md) и [резервное копирование](docs/backup.md).
+
+[Проверка исправлений после v0.1.0](docs/maintenance-verification.md).

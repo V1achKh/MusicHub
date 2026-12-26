@@ -52,9 +52,16 @@ def main():
             assert call("me/playback/events",{"events":[event]})["duplicates"]==1
             rec=call("recommendations",{"mode":"next","seed_album_id":album["id"],"limit":3})
             assert rec["items"] and rec["items"][0]["album"]["id"] and rec["items"][0]["reason"]
+            batch=call("imports",{"provider":"csv","filename":"android.csv",
+                                  "content":"artist,title,album\nTest artist,Fixture One,Test album\nTest artist,Fixture Two,Test album"})
+            call("imports/"+batch["batch_id"]+"/commit",{})
+            first=call("me/collection?limit=1&q=fixture&sort=title")
+            assert first["items"][0]["title"]=="Fixture One" and first["next_cursor"]
+            second=call("me/collection?limit=1&q=fixture&sort=title&cursor="+first["next_cursor"])
+            assert second["items"][0]["title"]=="Fixture Two" and second["next_cursor"] is None
             call("me/history",method="DELETE")
             assert not call("me/history")["items"]
-            print("PASS Android HTTP contract: settings, pagination, discography, album order, demo stream, ratings, history, recs.")
+            print("PASS Android HTTP contract: settings, catalog and collection pages, discography, album order, demo stream, ratings, history, recs.")
         finally:
             server.terminate()
             try:server.wait(5)

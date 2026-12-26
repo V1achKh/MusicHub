@@ -90,8 +90,9 @@ import org.json.JSONObject
         }})
     }}
 }
-@Composable internal fun Settings(vm:HubModel,logout:()->Unit){
+@Composable internal fun Settings(vm:HubModel,reconnect:()->Unit,logout:()->Unit){
     var confirm by remember{mutableStateOf("")};var stats by remember{mutableStateOf("")}
+    val rejected by vm.rejected.collectAsState(0)
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){u->if(u!=null)vm.task{
         val value=vm.fetch("/v1/me/history")
         withContext(Dispatchers.IO){vm.ctx.contentResolver.openOutputStream(u,"w")!!.use{it.write(value.toString(2).toByteArray())}}
@@ -101,6 +102,9 @@ import org.json.JSONObject
         Text("Настройки",style=MaterialTheme.typography.headlineSmall);Text(vm.profile?.hub.orEmpty())
         Text("Navidrome: "+vm.profile?.nav.orEmpty().ifBlank{"не настроен"})
         Text("Для смены адреса выйди и подключись заново. Ключи никогда не переносятся между серверами.")
+        if(vm.syncNeedsAuth)Text("Синхронизация остановлена. Проверь ключи, чтобы отправить сохранённые изменения.")
+        if(rejected>0)Text("Отклонено сервером: $rejected. Остальные изменения можно синхронизировать.")
+        TextButton(onClick=reconnect){Text("Проверить подключение и обновить ключи")}
         Row{Switch(vm.history,onCheckedChange={vm.setHistoryOptIn(it)});Text("  Сохранять историю прослушиваний")}
         Row{Switch(vm.unmetered,onCheckedChange={vm.unmetered=it;vm.ctx.getSharedPreferences("controls",0).edit().putBoolean("unmetered",it).apply()});Text("  Офлайн только без тарификации")}
         TextButton(onClick={vm.task{val s=vm.fetch("/v1/me/stats");stats="Альбомов: "+s.optInt("completed_albums")+" · оценок: "+s.optInt("ratings")+" · событий: "+s.optInt("events")}}){Text("Посмотреть статистику")}

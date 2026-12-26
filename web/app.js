@@ -41,17 +41,23 @@ function albumCard(a,reason,extras=[]){return E("article","card",art(a.title,a.i
 function tally(n,title){return E("div","stat",T(number(n),"strong"),T(title,"small"));}
 async function today(g){
  const [albums,stats]=await Promise.all([request("/v1/catalog/albums?limit=6"),request("/v1/me/stats")]);if(g!==app.generation)return;
- const hero=E("section","hero",T("01 / Обзор","div","kicker"),T("Что послушать дальше?","h1"),T("Выберите альбом целиком или продолжите дискографию исполнителя.","p","lead"),E("div","actions",ax("Открыть медиатеку","#library"),act("Подобрать три альбома",()=>getRecs(),true)));
+ const hero=E("section","hero",T("01 / Обзор","div","kicker"),T("Что послушать дальше?","h1"),T("Выберите альбом целиком или продолжите дискографию исполнителя.","p","lead"),E("div","actions",ax("Открыть медиатеку","#library"),act("Подобрать три альбома",()=>getRecs(),true),app.config.demo?null:act("Найти новых исполнителей в MusicBrainz",()=>getRecs(null,"next",true))));
  mount(hero,E("div","stats",tally(albums.total??albums.items.length,"альбомов в каталоге"),tally(stats.completed_albums??0,"завершено"),tally(stats.ratings??0,"ваших оценок")),titlebar("На полке"),albums.items?.length?E("div","grid",...albums.items.map(a=>albumCard(a))):empty("В каталоге пока нет альбомов. Синхронизируйте Navidrome или добавьте свои файлы."));
 }
 async function job(id,box){if(!id)return;for(let i=0;i<35;i++){const j=await request("/v1/jobs/"+safeId(id));box.textContent="Задание: "+j.status+(j.error?" · "+j.error:"");if(["done","completed","succeeded","failed","error","cancelled","needs_review"].includes(j.status))return j;await new Promise(r=>setTimeout(r,700));}box.textContent="Задание ещё выполняется. ID: "+id;}
-async function getRecs(seed=null,mode="next"){
- const p=await post("/v1/recommendations",{seed_album_id:seed,mode,limit:3});
+async function getRecs(seed=null,mode="next",includeDiscovery=false){
+ const p=await post("/v1/recommendations",{seed_album_id:seed,mode,limit:3,include_discovery:includeDiscovery});
  const stack=E("div","stack");const m=E("section","",T("Подборка","div","kicker"),T(mode==="continue"?"Продолжить дискографию":"Три альбома для вас","h2"),stack);
  if(!p.items?.length)stack.append(empty("Недостаточно подходящих альбомов. Пополните каталог или измените исходный альбом."));
  for(const item of p.items||[]){const a=item.album;if(!a)continue;const result=hint("");
  const actions=E("div","actions",act("Посмотреть треки",async()=>{await post("/v1/recommendations/"+safeId(p.id)+"/feedback",{album_id:a.id,action:"selected"});dialog.close();go("album/"+safeId(a.id));}),act("Пропустить",async()=>{await post("/v1/recommendations/"+safeId(p.id)+"/feedback",{album_id:a.id,action:"skip"});result.textContent="Пропуск сохранён."}),act("Создать плейлист",async()=>{const out=await post("/v1/recommendations/"+safeId(p.id)+"/publish",{album_id:a.id,job_key:p.id+":"+a.id});await job(out.job_id,result);}));
  stack.append(E("article","panel",T(a.title,"h3"),T(a.artist,"p","sub"),hint(item.reason||""),actions,result));}
+ if(includeDiscovery){
+  const outside=E("section","stack",T("За пределами медиатеки","h2"));
+  for(const item of p.discovery||[]){const link=approvedBrainz(item);if(link)outside.append(row(null,item.title,[item.artist,item.reason].join(" · "),out("Открыть MusicBrainz ↗",link),act("В желаемое",async()=>{await post("/v1/me/wishlist",{source:item.source,provider_id:item.id,title:item.title,artist:item.artist,album:item.album});toast("Сохранено в желаемое.")})));}
+  if(!p.discovery?.length)outside.append(hint(p.discovery_status==="ok"?"Подходящих новых исполнителей не найдено.":"Каталог MusicBrainz пока недоступен."));
+  m.append(outside);
+ }
  pop(m);
 }
 async function library(g){
@@ -94,10 +100,30 @@ async function discovery(g){
  if(state.response)draw(state.response);else results.append(empty("Запрос ещё не отправлялся."));
 }
 async function collection(g){
- const [lib,wish,lists]=await Promise.all([request("/v1/me/collection"),request("/v1/me/wishlist"),request("/v1/imports/playlists")]);if(g!==app.generation)return;
- const cards=(data,label)=>{if(!data?.items?.length)return empty(label);const list=el("div","stack"),page=el("div","pager");let pos=0;const next=()=>{const entries=data.items.slice(pos,pos+40);pos+=entries.length;list.append(...entries.map(i=>row(null,i.title,[i.artist,i.album,(i.sources||[]).join?.(", "),i.source].filter(Boolean).join(" · "),i.track_id?act("Открыть трек",async()=>{const t=await request("/v1/tracks/"+safeId(i.track_id));pop(T(t.title,"h2"),trackRow(t))}):act("Искать",()=>{app.external={q:[i.artist,i.title].filter(Boolean).join(" "),entity:"recording",response:null};go("discovery")}))));page.replaceChildren();if(pos<data.items.length)page.append(act("Показать ещё",next));};next();return E("div","",list,page);};
+ const lists=await request("/v1/imports/playlists");if(g!==app.generation)return;
+ const query=inp("search","Название, исполнитель или альбом"),sort=select([["artist","Исполнитель"],["title","Название"],["album","Альбом"]]),source=select([["","Все источники"],["csv","CSV"],["spotify","Spotify"],["yandex","Яндекс"],["musicbrainz","MusicBrainz"]]);
+ const filters=E("form","filters",field("Поиск в коллекции",query),field("Сортировать по",sort),field("Источник",source),submit("Найти"));
+ const section=el("div"),wishes=el("div");let generation=0;
+ const load=async()=>{
+  const current=++generation,params={q:query.value.trim(),sort:sort.value,source:source.value,limit:50};
+  const page=async(path,target,label,cursor="")=>{
+   let data;
+   try{data=await request(path+"?"+encodeQ({...params,cursor}));}catch(e){
+    if(cursor&&e.status===400&&g===app.generation&&current===generation){toast("Коллекция обновилась. Показана первая страница.");return page(path,target,label);}
+    throw e;
+   }
+   if(g!==app.generation||current!==generation)return;
+   if(!cursor)target.replaceChildren();else target.querySelector(".pager")?.remove();
+   if(!data.items.length&&!cursor)target.append(empty(label));
+   for(const i of data.items){target.append(row(null,i.title,[i.artist,i.album,(i.sources||[]).join(", ")].filter(Boolean).join(" · "),i.track_id&&i.status==="available"?act("Открыть трек",async()=>{const t=await request("/v1/tracks/"+safeId(i.track_id));pop(T(t.title,"h2"),trackRow(t))}):act("Искать",()=>{app.external={q:[i.artist,i.title].filter(Boolean).join(" "),entity:"recording",response:null};go("discovery")})));}
+   if(data.next_cursor)target.append(E("div","pager",act("Показать ещё",()=>page(path,target,label,data.next_cursor))));
+  };
+  await Promise.all([page("/v1/me/collection",section,"Нет перенесённых записей по запросу."),page("/v1/me/wishlist",wishes,"Нет желаемых записей по запросу.")]);
+ };
+ formRun(filters,load);
  const playlistRows=el("div","stack");for(const pl of lists.items||[]){const result=hint("");playlistRows.append(E("div","",row(null,pl.name,[pl.provider,number(pl.track_count)+" поз."].filter(Boolean).join(" · "),act("Создать в Navidrome",async()=>{const j=await post("/v1/imports/playlists/"+safeId(pl.id)+"/publish",{});await job(j.job_id,result)})),result));}
- mount(head("04 / Полки","Моя коллекция","Списки из сервисов и собственные находки. Ссылка не заменяет локальный файл."),titlebar("Перенесённые записи"),cards(lib,"После подтверждённого импорта здесь появятся записи."),titlebar("Желаемое"),cards(wish,"Пока ничего нет. Откройте внешний поиск и сохраните интересную запись."),titlebar("Перенесённые плейлисты"),lists.items?.length?playlistRows:empty("В загруженных списках пока нет плейлистов."));
+ mount(head("04 / Полки","Моя коллекция","Списки из сервисов и собственные находки."),filters,titlebar("Перенесённые записи"),section,titlebar("Желаемое"),wishes,titlebar("Перенесённые плейлисты"),lists.items?.length?playlistRows:empty("В загруженных списках пока нет плейлистов."));
+ await load();
 }
 function safeNav(raw){let u;try{u=new URL(raw)}catch{throw Error("Введите полный адрес своего Navidrome.")}if(u.username||u.password||u.search||u.hash||!(u.protocol==="https:"||(u.protocol==="http:"&&["localhost","127.0.0.1","[::1]"].includes(u.hostname))))throw Error("Нужен HTTPS-адрес вашего сервера (HTTP разрешён только на localhost).");return u.href.replace(/\/$/,"");}
 async function startQueue(tracks){if(!tracks.length)throw Error("Нет доступных файлов.");queue=[...tracks];qpos=0;await play(queue[0]);}

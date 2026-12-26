@@ -65,6 +65,7 @@ class MainActivity:ComponentActivity(){
     var playlist by rememberSaveable{mutableStateOf("")};var playlistLabel by rememberSaveable{mutableStateOf("")}
     var artist by rememberSaveable{mutableStateOf("")};var artistLabel by rememberSaveable{mutableStateOf("")}
     var rate by remember{mutableStateOf<Triple<String,String,String>?>(null)}
+    var reconnect by rememberSaveable{mutableStateOf(false)}
     fun play(rows:List<JSONObject>,start:Int=0) {
         if(c==null){vm.notice="Плеер ещё подключается";return}
         val playable=rows.filter{it.optBoolean("available",true) && (vm.demo || it.str("navidrome_id").isNotBlank() || privateAudio(vm.ctx,it.str("id")).isFile)}
@@ -82,7 +83,11 @@ class MainActivity:ComponentActivity(){
         if(vm.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(vm.notice.isNotBlank())Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
             Text(vm.notice,Modifier.weight(1f).padding(vertical=5.dp),style=MaterialTheme.typography.bodySmall);Action("×"){vm.notice=""}}
-        if(vm.profile==null){Connect(vm);return@Column}
+        if(vm.profile==null || reconnect){
+            val closeSetup:()->Unit={reconnect=false}
+            Connect(vm,closeSetup.takeIf{reconnect},closeSetup)
+            return@Column
+        }
         Actions { listOf("Медиатека","Для тебя","Внешний поиск","Добавить","Офлайн","Настройки").forEach{name->
             if(tab==name) Button(onClick={album="";artist="";playlist=""}){Text(name)} else Action(name){tab=name;album="";artist="";playlist=""}
         }}
@@ -97,7 +102,7 @@ class MainActivity:ComponentActivity(){
                 tab=="Внешний поиск"->Discover(vm)
                 tab=="Добавить"->Transfers(vm)
                 tab=="Офлайн"->Offline(vm){rows,i->play(rows,i)}
-                else->Settings(vm){c?.stop();c?.clearMediaItems();vm.logout()}
+                else->Settings(vm,{reconnect=true}){c?.stop();c?.clearMediaItems();vm.logout()}
             }
         }
         MiniPlayer(c,vm)
@@ -111,16 +116,34 @@ class MainActivity:ComponentActivity(){
         }},confirmButton={TextButton(onClick={vm.rate(kind,id,n.takeIf{it>0},react);rate=null}){Text("Сохранить")}},dismissButton={Action("Отмена"){rate=null}})
     }
 }
-@Composable private fun Connect(vm:HubModel){
-    var h by rememberSaveable{mutableStateOf("")};var n by rememberSaveable{mutableStateOf("")}
-    var t by remember{mutableStateOf("")};var k by remember{mutableStateOf("")}
+@Composable private fun Connect(vm:HubModel,cancel:(()->Unit)?,done:()->Unit){
+    var h by rememberSaveable{mutableStateOf(vm.profile?.hub.orEmpty())}
+    var n by rememberSaveable{mutableStateOf(vm.profile?.nav.orEmpty())}
+    var t by remember{mutableStateOf(vm.profile?.token.orEmpty())}
+    var k by remember{mutableStateOf(vm.profile?.key.orEmpty())}
+    var checked by remember{mutableStateOf<Profile?>(null)}
+    var usingDemo by remember{mutableStateOf(false)}
     Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Head("Твоя музыкальная полка","Подключи MusicHub для каталога и рекомендаций. Аудио идёт напрямую с твоего Navidrome.")
-        Field(h,{h=it;t=""},"Адрес MusicHub (https://…)");Field(t,{t=it},"Токен Hub",true)
-        Field(n,{n=it;k=""},"Адрес Navidrome (не нужен в демо)");Field(k,{k=it},"Персональный ключ Navidrome",true)
-        Button(onClick={vm.connect(h,t,n,k)},enabled=!vm.busy){Text("Проверить и подключить")}
-        if(BuildConfig.DEBUG)OutlinedButton(onClick={h="http://10.0.2.2:8080";t="demo-token";n="";k=""}){Text("Заполнить для эмулятора")}
-        Text("Ключи не синхронизируются и защищены Android Keystore.",style=MaterialTheme.typography.bodySmall)
+        val hub=checked
+        if(hub==null){
+            Head("Шаг 1 из 2 · MusicHub","Адрес Hub и токен открывают каталог и оценки.")
+            Field(h,{h=it;t=""},"Адрес MusicHub (https://…)");Field(t,{t=it},"Токен Hub",true)
+            Button(onClick={vm.checkHub(h,t){profile,demo->
+                usingDemo=demo;checked=profile
+            }},enabled=!vm.busy){Text("Проверить MusicHub")}
+            if(BuildConfig.DEBUG && vm.profile==null)OutlinedButton(onClick={h="http://10.0.2.2:8080";t="demo-token";n="";k=""}){Text("Заполнить для эмулятора")}
+        }else if(usingDemo){
+            Head("Шаг 2 из 2 · Демо","Hub доступен. Демо воспроизводит тестовые звуки с MusicHub.")
+            Button(onClick={vm.connect(hub,"","",true,done)},enabled=!vm.busy){Text("Открыть демо")}
+            Action("Назад к MusicHub",!vm.busy){checked=null}
+        }else{
+            Head("Шаг 2 из 2 · Navidrome","MusicHub доступен. Проверь сервер, с которого телефон будет получать аудио.")
+            Field(n,{n=it;k=""},"Адрес Navidrome (https://…)");Field(k,{k=it},"Персональный ключ Navidrome",true)
+            Button(onClick={vm.connect(hub,n,k,false,done)},enabled=!vm.busy && n.isNotBlank() && k.isNotBlank()){Text("Проверить и подключить")}
+            if(vm.profile?.nav.isNullOrEmpty())Action("Подключить только каталог",!vm.busy){vm.connect(hub,"","",false,done)}
+            Action("Назад к MusicHub",!vm.busy){checked=null}
+        }
+        if(cancel!=null)Action("Отмена",!vm.busy,cancel)
     }
 }
 @Composable private fun MiniPlayer(c:MediaController?,vm:HubModel){
@@ -153,13 +176,22 @@ class MainActivity:ComponentActivity(){
         delay(220)
         try{
             val list=kind in setOf("tracks","albums","artists")
-            val path=if(list)"/v1/catalog/"+kind else if(kind=="playlists")"/v1/playlists" else "/v1/me/"+kind
-            val (res,cached)=vm.page(path,if(list)mapOf("q" to q,"limit" to "50","cursor" to cursor) else emptyMap())
+            val paginated=kind!="playlists"
+            val path=if(list)"/v1/catalog/"+kind else if(!paginated)"/v1/playlists" else "/v1/me/"+kind
+            val (res,cached)=vm.page(path,if(paginated)mapOf("q" to q,"limit" to "50","cursor" to cursor) else emptyMap())
             rows=(if(cursor.isEmpty())emptyList() else rows)+res.rows()
-            if(!list && q.isNotBlank())rows=rows.filter{it.str("title").contains(q,true) || it.str("name").contains(q,true) || it.str("artist").contains(q,true)}
-            next=res.str("next_cursor");info=if(cached)"Офлайн · сохранённая страница" else "Найдено: "+res.optInt("total",rows.size)
+            if(!paginated && q.isNotBlank())rows=rows.filter{it.str("name").contains(q,true)}
+            next=res.str("next_cursor");info=when {
+                cached -> "Офлайн · сохранённая страница"
+                res.has("total") -> "Найдено: "+res.optInt("total")
+                else -> "Загружено: "+rows.size
+            }
         }catch(e:kotlinx.coroutines.CancellationException){throw e}
-        catch(e:Exception){info=vm.errorText(e)}
+        catch(e:Exception){
+            if(e is HTTPError && e.status==400 && cursor.isNotEmpty()){
+                cursor="";next="";rows=emptyList();vm.notice="Медиатека обновилась. Показана первая страница."
+            }else info=vm.errorText(e)
+        }
     }
     Head("Медиатека");Field(q,{q=it},"Поиск по названию или исполнителю")
     Actions{listOf("albums" to "Альбомы","artists" to "Артисты","tracks" to "Треки","playlists" to "Плейлисты","collection" to "Коллекция","wishlist" to "Желаемое").forEach{(k,v)->
@@ -199,14 +231,34 @@ class MainActivity:ComponentActivity(){
 }
 @Composable private fun Recs(vm:HubModel,album:(JSONObject)->Unit){
     var rows by remember{mutableStateOf(emptyList<JSONObject>())};var run by remember{mutableStateOf("")}
-    fun refresh(mode:String){vm.task{val r=vm.send("/v1/recommendations",obj("mode" to mode,"limit" to 3,"seed_album_id" to vm.ctx.getSharedPreferences("controls",0).getString("lastAlbum",null)));rows=r.rows();run=r.str("id")}}
+    var outside by remember{mutableStateOf(emptyList<JSONObject>())}
+    var showOutside by remember{mutableStateOf(false)}
+    val ctx=LocalContext.current
+    fun refresh(mode:String,includeDiscovery:Boolean=false){vm.task{
+        val r=vm.send("/v1/recommendations",obj("mode" to mode,"limit" to 3,"include_discovery" to includeDiscovery,
+            "seed_album_id" to vm.ctx.getSharedPreferences("controls",0).getString("lastAlbum",null)))
+        rows=r.rows();run=r.str("id");outside=r.rows("discovery");showOutside=includeDiscovery
+        if(includeDiscovery && r.str("discovery_status")!="ok")vm.notice="Каталог MusicBrainz пока недоступен."
+    }}
     Head("Что слушать дальше?","Три альбома из личной медиатеки с объяснением выбора.")
-    Actions{Action("Подобрать"){refresh("next")};Action("Продолжить"){refresh("continue")}}
-    LazyColumn(verticalArrangement=Arrangement.spacedBy(6.dp)){items(rows){r->val a=r.optJSONObject("album") ?: JSONObject(); Band{
+    Actions{Action("Подобрать"){refresh("next")};Action("Продолжить"){refresh("continue")}
+        if(!vm.demo)Action("Найти в MusicBrainz"){refresh("next",true)}}
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(6.dp)){
+        items(rows){r->val a=r.optJSONObject("album") ?: JSONObject(); Band{
         Text(a.str("title"),fontWeight=FontWeight.Bold);Text(a.str("artist"));Text(r.str("reason"),style=MaterialTheme.typography.bodySmall)
         Actions{Action("Трек-лист"){album(a)};Action("Пропустить"){vm.task{vm.send("/v1/recommendations/"+seg(run)+"/feedback",obj("album_id" to a.str("id"),"action" to "skip"));rows=rows-r}}
             Action("В плейлист"){vm.task{val j=vm.send("/v1/recommendations/"+seg(run)+"/publish",obj("album_id" to a.str("id")));vm.notice="Создание плейлиста: "+j.str("status")}}}
-    }}}
+        }}
+        if(showOutside)item{Text("За пределами медиатеки",style=MaterialTheme.typography.titleMedium)}
+        items(outside){r->Band{
+            Text(r.str("title"),fontWeight=FontWeight.Bold);Text(r.str("artist"));Text(r.str("reason"))
+            val url=r.str("official_url")
+            if(officialLink(url))Action("Открыть MusicBrainz"){
+                runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))}
+                    .onFailure{vm.notice="Нет приложения для ссылки"}
+            }
+        }}
+    }
 }
 @Composable private fun Discover(vm:HubModel){
     val ctx=LocalContext.current;var q by rememberSaveable{mutableStateOf("")};var rows by remember{mutableStateOf(emptyList<JSONObject>())}

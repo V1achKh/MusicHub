@@ -1,9 +1,10 @@
 """Transactional single-owner import coordinator. Nothing is written to Navidrome here."""
 from __future__ import annotations
 import json
-from itertools import groupby
 from imports import Index, key_for, normalized, parse, semhash
 from imports.parse import digest
+from . import shelves
+from .store import now
 
 VERSION=1
 SCHEMA=[
@@ -33,19 +34,26 @@ class ImportService:
         self.store=store
         with store.db() as c:
             for stmt in SCHEMA:c.execute(stmt)
-    def _relink(self,c):
-        # Never guess from a title. Auto-link only a previously missing, non-manual
-        # recording with unique strong evidence after an independent local catalog scan.
-        pending=c.execute("""SELECT r.id,r.data FROM im_record r WHERE r.localid IS NULL AND NOT EXISTS
-                         (SELECT 1 FROM im_source s WHERE s.record_id=r.id AND s.manual=1)""").fetchall()
-        if not pending:return
-        local=Index(dict(r) for r in c.execute("SELECT id,title,artist,album,duration FROM tracks WHERE available=1"))
-        for r in pending:
-            m=local.lookup(json.loads(r["data"]))
-            if m["status"]=="matched":
-                c.execute("UPDATE im_record SET localid=? WHERE id=?",(m["track_id"],r["id"]))
+            shelves.install(c)
+    def relink_pending(self):
+        with self.store.read() as c:
+            if not c.execute('SELECT 1 FROM shelf_dirty LIMIT 1').fetchone():return False
+        with self.store.db() as c:
+            names=c.execute('SELECT artist,title FROM shelf_dirty ORDER BY artist,title LIMIT 128').fetchall()
+            for artist,title in names:
+                local=Index(dict(row) for row in c.execute('''SELECT t.id,t.title,t.artist,t.album,t.duration
+                    FROM shelf_local l JOIN tracks t ON t.id=l.id WHERE l.artist=? AND l.title=?''',(artist,title)))
+                records=c.execute('''SELECT r.id,r.data,r.localid FROM shelf_items s JOIN im_record r ON r.id=s.id
+                    WHERE s.artist=? AND s.title=? AND NOT EXISTS
+                    (SELECT 1 FROM im_source n WHERE n.record_id=r.id AND n.manual=1)''',(artist,title)).fetchall()
+                for row in records:
+                    match=local.lookup(json.loads(row['data']))
+                    target=match['track_id'] if match['status']=='matched' else None
+                    if target!=row['localid']:
+                        c.execute('UPDATE im_record SET localid=? WHERE id=?',(target,row['id']))
+                c.execute('DELETE FROM shelf_dirty WHERE artist=? AND title=?',(artist,title))
+        return len(names)==128
     def _index(self,c):
-        self._relink(c)
         rows=[dict(r) for r in c.execute("SELECT id,title,artist,album,duration,disc,track FROM tracks")]
         idx=Index(rows)
         for r in c.execute("SELECT id,data,localid FROM im_record"):
@@ -145,22 +153,14 @@ class ImportService:
                 c.execute("INSERT INTO im_playlist VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET batch=excluded.batch,name=excluded.name",(pid,source,account,name,b))
             c.execute("UPDATE im_batch SET status='committed',summary=? WHERE id=?",(_dump(summary),b))
         return {"ok":True,"summary":summary}
-    def _items(self,missing):
+    def collection(self,params=None):
+        with self.store.read() as c:return shelves.page(c,params or {},False)
+    def wishlist(self,params=None):
+        with self.store.read() as c:return shelves.page(c,params or {},True)
+    def save_external(self,ident,source,provider_id,title,artist,album):
         with self.store.db() as c:
-            self._relink(c)
-            editions={}
-            for e in c.execute("SELECT record_id,data FROM im_release_entry ORDER BY record_id,edition"):
-                editions.setdefault(e["record_id"],[]).append(json.loads(e["data"]))
-            rows=c.execute("""SELECT r.*,s.source,s.account,t.available FROM im_record r JOIN im_source s ON r.id=s.record_id LEFT JOIN tracks t ON t.id=r.localid ORDER BY r.id,s.source,s.account""")
-            out=[]
-            for rid,grp in groupby(rows,key=lambda x:x["id"]):
-                g=list(grp);r=g[0];available=bool(r["localid"] and r["available"])
-                if missing and available:continue
-                meta=json.loads(r["data"]);out.append({**meta,"id":rid,"track_id":r["localid"],"sources":sorted({v["source"] for v in g}),"editions":editions.get(rid,[]),"status":"available" if available else "wishlist"})
-            out.sort(key=lambda i:(normalized(i["artist"]),normalized(i["title"]),i["id"]))
-            return {"items":out}
-    def collection(self):return self._items(False)
-    def wishlist(self):return self._items(True)
+            c.execute('INSERT OR REPLACE INTO external_wishlist VALUES(?,?,?,?,?,?,?,?)',
+                      (ident,source,provider_id,title,artist,album,None,now()))
     def playlists(self):
         with self.store.db() as c:
             return {"items":[dict(r) for r in c.execute("""SELECT p.id,p.name,p.source AS provider,p.batch AS snapshot_id,COUNT(e.position) AS track_count FROM im_playlist p LEFT JOIN im_entry e ON e.playlist=p.id AND e.batch=p.batch GROUP BY p.id ORDER BY p.name,p.id""")]}

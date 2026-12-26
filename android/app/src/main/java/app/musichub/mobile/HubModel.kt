@@ -1,6 +1,7 @@
 package app.musichub.mobile
 
 import android.app.Application
+import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.*
@@ -11,9 +12,12 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+private class ConnectionIssue(message:String):Exception(message)
+
 class HubModel(app:Application):AndroidViewModel(app){
     val ctx=app
     private val vault=Vault(app)
+    private val controls=app.getSharedPreferences("controls",0)
     val db=HubDB.get(app)
     var profile by mutableStateOf(runCatching{vault.get()}.getOrNull());private set
     var notice by mutableStateOf("")
@@ -23,10 +27,26 @@ class HubModel(app:Application):AndroidViewModel(app){
     var unmetered by mutableStateOf(app.getSharedPreferences("controls",0).getBoolean("unmetered",true))
     var refresh by mutableIntStateOf(0)
     val saved=db.dao().saved()
+    val rejected=db.dao().rejectedCount()
+    var syncNeedsAuth by mutableStateOf(controls.getBoolean("outbox_auth",false));private set
+    private val syncPreference=SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if(key=="outbox_auth")syncNeedsAuth=controls.getBoolean("outbox_auth",false)
+    }
+    init { controls.registerOnSharedPreferenceChangeListener(syncPreference) }
+    override fun onCleared(){controls.unregisterOnSharedPreferenceChangeListener(syncPreference);super.onCleared()}
     val api:Api get() = Api(requireNotNull(profile){"Нет подключения"})
     private val tasks=mutableListOf<Job>()
     fun errorText(e:Throwable):String=when(e){
-        is HTTPError -> when(e.status){401,403->"Проверь ключ и права доступа.";404->"Запись или функция недоступна.";413->"Файл превышает лимит сервера.";else->"Сервер ответил HTTP "+e.status}
+        is ConnectionIssue -> e.message.orEmpty()
+        is HTTPError -> when {
+            e.code=="access_denied" -> "Hub заблокировал каталог. Восстанови доступ Navidrome на сервере и запусти синхронизацию."
+            e.status in 300..399 -> "Укажи конечный HTTPS-адрес, на который ведёт перенаправление."
+            e.status==401 || e.status==403 -> "Проверь ключ и права доступа."
+            e.status==404 -> "Запись или функция недоступна."
+            e.status==413 -> "Файл превышает лимит сервера."
+            else -> "Сервер ответил HTTP "+e.status
+        }
+        is javax.net.ssl.SSLException -> "Сертификат сервера не принят. Проверь доверие к сертификату и совпадение имени сервера."
         is java.io.IOException ->"Нет соединения. Проверь адрес и сертификат сервера."
         is IllegalArgumentException ->"Некорректные данные или недопустимый адрес."
         else ->"Операция не выполнена. Проверь настройки и входные данные."
@@ -36,15 +56,37 @@ class HubModel(app:Application):AndroidViewModel(app){
             catch(e:Exception){notice=errorText(e)} finally{busy=false} }
         tasks.removeAll{it.isCompleted}; tasks.add(job)
     }
-    fun connect(h:String,t:String,n:String,k:String) = task{
-        val candidate=Profile(baseURL(h).toString().trimEnd('/'),t.trim(),if(n.isBlank())"" else baseURL(n).toString().trimEnd('/'),k.trim())
-        require(candidate.token.isNotBlank())
-        val result=withContext(Dispatchers.IO){
-            val a=Api(candidate);val health=a.req("GET","/v1/health");require(health.optString("status")=="ok")
-            val cfg=a.req("GET","/v1/config");a.verifyNavidrome();a.req("GET","/v1/catalog/tracks",query=mapOf("limit" to "1"));vault.save(candidate);cfg
+    fun checkHub(h:String,t:String,verified:(Profile,Boolean)->Unit)=task{
+        val candidate=Profile(baseURL(h).toString().trimEnd('/'),t.trim(),"","")
+        require(candidate.token.isNotBlank()){"Укажи токен Hub"}
+        if(profile!=null && profile?.hub!=candidate.hub)throw ConnectionIssue("Для подключения другого Hub сначала заверши текущий сеанс.")
+        val cfg=withContext(Dispatchers.IO){
+            val api=Api(candidate)
+            if(api.req("GET","/v1/health").str("status")!="ok")throw ConnectionIssue("По этому адресу MusicHub не ответил.")
+            api.req("GET","/v1/me/history/settings")
+            api.req("GET","/v1/config")
         }
-        profile=candidate;demo=result.optBoolean("demo");ctx.getSharedPreferences("controls",0).edit().putBoolean("demo",demo).apply()
+        verified(candidate,cfg.optBoolean("demo"))
+    }
+    fun connect(checked:Profile,n:String,k:String,usingDemo:Boolean,connected:()->Unit)=task{
+        if(!usingDemo && (n.isBlank()!=k.isBlank()))throw ConnectionIssue("Укажи адрес и персональный ключ Navidrome.")
+        val candidate=if(usingDemo || n.isBlank())checked else checked.copy(nav=baseURL(n).toString().trimEnd('/'),key=k.trim())
+        val existing=profile
+        if(existing!=null && (existing.hub!=candidate.hub || existing.nav.isNotBlank() && existing.nav!=candidate.nav))
+            throw ConnectionIssue("Для смены сервера сначала заверши текущий сеанс.")
+        withContext(Dispatchers.IO){
+            val api=Api(candidate)
+            if(candidate.nav.isNotBlank())try {api.verifyNavidrome()} catch(e:Exception){
+                if(e is CancellationException)throw e
+                throw ConnectionIssue("Navidrome. "+errorText(e))
+            }
+            api.req("GET","/v1/catalog/tracks",query=mapOf("limit" to "1"))
+            vault.save(candidate)
+            controls.edit().remove("outbox_auth").putBoolean("demo",usingDemo).commit()
+        }
+        profile=candidate;demo=usingDemo;refresh++
         notice=if(demo)"Демонстрационная медиатека подключена" else "Медиатека подключена";scheduleFlush(ctx)
+        connected()
     }
     fun logout(){
         tasks.forEach{it.cancel()};tasks.clear()

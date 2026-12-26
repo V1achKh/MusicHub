@@ -4,6 +4,7 @@ from .store import Store,now,stable,norm
 from .navidrome import Navidrome,RemoteError
 from .imports import ImportService
 from .ingest import IngestService
+import providers
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 class App:
     def __init__(self,data_dir,token,demo=False,navidrome=None,managed_dir=None,upload_max_bytes=262144000):
@@ -28,13 +29,34 @@ class App:
     def config(self):return {'demo':self.demo,'navidrome_configured':self.nd.configured,'upload_max_bytes':self.max_upload,'acquisition_enabled':bool(getattr(self.ingest,'acquisition_enabled',False))}
     def ensure_catalog(self):
         if not self.demo and self.store.get('nav_access')=='denied':raise RemoteError('Catalog locked after Navidrome access was revoked; reauthorize and sync',code='access_denied',status=403)
+    def job_status(self,jid):
+        try:
+            self.ensure_catalog()
+        except RemoteError as denied:
+            try:job=self.store.job(jid)
+            except KeyError:raise denied from None
+            if job['kind']!='sync':raise denied
+            return {k:job[k] for k in ('id','kind','status','progress','created','updated')}
+        return self.store.job(jid)
     def schedule(self,kind,details,key=None):
         jid,new=self.store.jobs_create(kind,details,key)
         if new:self.q.put(jid)
         return {'job_id':jid,'status':self.store.job(jid)['status']}
     def _worker(self):
+        wait=1
         while not self.stop_event.is_set():
-            jid=self.q.get()
+            try:
+                jid=self.q.get(timeout=wait)
+            except queue.Empty:
+                wait=1
+                try:
+                    self.ensure_catalog()
+                    if self.imports.relink_pending():wait=.02
+                except RemoteError:
+                    pass
+                except Exception as e:
+                    print('Import reconciliation failed:',type(e).__name__,file=sys.stderr)
+                continue
             if jid is None:return
             with self.store.db() as c:
                 x=c.execute("SELECT kind,details,status FROM jobs WHERE id=?",(jid,)).fetchone()
@@ -47,12 +69,15 @@ class App:
                     if self.demo and not self.nd.configured:result={'tracks':self.store.list('tracks',{'limit':1})['total'],'demo':True}
                     else:result=self.nd.sync(self.store,progress)
                 elif kind=='publish':
+                    self.ensure_catalog()
                     if self.demo and not self.nd.configured:
                         # Explicitly labelled local-only simulated publish to DB; never claims remote success.
                         with self.store.db() as c:c.execute('INSERT INTO managed_playlists(id,track_ids,remote_name,job_id,created) VALUES(?,?,?,?,?)',(jid,json.dumps(details['track_ids']),details['title'],jid,now()))
                         result={'playlist_id':jid,'songs':len(details['track_ids']),'verified':True,'demo':True,'remote_published':False}
                     else:result=self.nd.publish(self.store,details['track_ids'],jid,details['title'])
-                elif kind=='model':result=self.build_model(jid)
+                elif kind=='model':
+                    self.ensure_catalog()
+                    result=self.build_model(jid)
                 else:raise ValueError('Job type not supported')
                 with self.store.db() as c:c.execute("UPDATE jobs SET status='done',result=?,progress=100,updated=? WHERE id=?",(json.dumps(result,ensure_ascii=False),now(),jid))
             except Exception as e:
@@ -133,11 +158,13 @@ class App:
             complete=c.execute("SELECT count(*) FROM progress WHERE status='completed'").fetchone()[0];ratings=c.execute('SELECT count(*) FROM ratings WHERE value IS NOT NULL OR reaction!=\'none\'').fetchone()[0];row=c.execute('SELECT COUNT(*),COALESCE(SUM(played_delta_ms),0) FROM playback_events').fetchone()
         return {'history_enabled':self.store.get('history_enabled',False),'completed_albums':complete,'ratings':ratings,'events':row[0],'played_ms':row[1],'history_available':row[0]>0}
     def recommend(self,body):
-        albums=[x for x in self.store.all_albums() if x['available_count']>0];by={x['id']:x for x in albums};seed_id=body.get('seed_album_id');seed=by.get(seed_id);mode=body.get('mode','next');limit=min(20,max(1,int(body.get('limit',3))))
+        catalog=self.store.all_albums();albums=[x for x in catalog if x['available_count']>0];by={x['id']:x for x in albums};seed_id=body.get('seed_album_id');seed=by.get(seed_id);mode=body.get('mode','next');limit=min(20,max(1,int(body.get('limit',3))))
         if seed_id and not seed:raise KeyError('Seed album not found/available')
         if mode not in ('next','continue'):raise ValueError('Invalid mode')
+        include_discovery=body.get('include_discovery',False)
+        if type(include_discovery) is not bool:raise ValueError('include_discovery must be boolean')
         results=[]
-        with self.store.db() as c:
+        with self.store.read() as c:
             prefs= {r['entity_id']:dict(r) for r in c.execute("SELECT * FROM ratings WHERE entity_kind='artist'")}
             album_feedback={r['entity_id']:dict(r) for r in c.execute("SELECT * FROM ratings WHERE entity_kind='album'")}
             last_feedback={}
@@ -170,7 +197,7 @@ class App:
                     if pref.get('value') is not None:score+=.12*(int(pref['value'])-1)/4;reasons.append('ваша оценка')
                     if pref.get('reaction')=='like':score+=.06;reasons.append('ваш лайк')
                 if a['progress']=='queued':score+=.1;reasons.append('в очереди')
-                if a['id'] in prior and not seed:
+                if a['id'] in prior:
                     pscore=prior[a['id']].get('score',0)
                     if isinstance(pscore,(int,float)) and math.isfinite(pscore):score+=.18*max(0,min(1,pscore));reasons.append('локальная пакетная модель')
                 candidates.append((score,a,', '.join(dict.fromkeys(reasons)) or 'новый исполнитель в локальной коллекции'))
@@ -181,7 +208,30 @@ class App:
                 if len(results)>=limit:break
         rid=uuid.uuid4().hex
         with self.store.db() as c:c.execute('INSERT INTO recommendations VALUES(?,?,?,?)',(rid,seed_id,now(),json.dumps(results,ensure_ascii=False)))
-        return {'id':rid,'items':results}
+        response={'id':rid,'items':results}
+        if include_discovery:
+            external,status=self.discover_albums(catalog,seed,limit)
+            response.update(discovery=external,discovery_status=status)
+        return response
+    def discover_albums(self,albums,seed,limit):
+        if self.demo:return [],'source_disabled'
+        anchors=[a for a in albums if type(a.get('year')) is int and (a.get('rating') or 0)>=4]
+        anchor=seed or (max(anchors,key=lambda a:a['year']) if anchors else None)
+        year=(anchor or {}).get('year') or datetime.now(timezone.utc).year
+        try:
+            candidates=providers.album_candidates(year)
+        except providers.ProviderError as error:
+            return [],error.code
+        known={norm(a['artist']) for a in albums}
+        seen=set()
+        result=[]
+        for candidate in sorted(candidates,key=lambda a:(abs((a.get('year') or year)-year),a['id'])):
+            artist=norm(candidate['artist'])
+            if not artist or artist in known or artist in seen:continue
+            seen.add(artist)
+            result.append(dict(candidate,playable=False,reason=f'Новый для медиатеки исполнитель · релизы около {year} года'))
+            if len(result)>=limit:break
+        return result,'ok'
     def rec_feedback(self,rid,body):
         aid=body.get('album_id');action=body.get('action')
         if action not in ('selected','skip','dislike','started','completed'):raise ValueError('Unknown feedback action')
@@ -205,6 +255,15 @@ class App:
     def model_snapshot(self):
         sid=uuid.uuid4().hex;version=self.store.get('catalog_version');opt=self.store.get('history_enabled',False)
         albums=[dict(a,genres=[x.strip() for x in (a.get('genre') or '').split(',') if x.strip()],playable=a['available_count']>0,source='synthetic' if self.demo else 'navidrome') for a in self.store.all_albums()]
+        mapping_path=os.getenv('MUSICHUB_ARTIST_MBIDS') if not self.demo else None
+        if mapping_path:
+            path=pathlib.Path(mapping_path)
+            if path.stat().st_size>8*1024*1024:raise ValueError('Artist MBID map exceeds limit')
+            mapping=json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(mapping,dict):raise ValueError('Artist MBID map must be a JSON object')
+            for a in albums:
+                if a['artist_id'] in mapping:
+                    a['artist_mbid']=str(uuid.UUID(str(mapping[a['artist_id']])))
         with self.store.db() as c:
             ratings=[dict(r,stars=r['value'],at=r['updated_at'],source='user') for r in c.execute('SELECT * FROM ratings')]
             tracks=[dict(r,source='synthetic' if self.demo else 'local',playable=bool(r['available'])) for r in c.execute('SELECT id,album_id,artist_id,available FROM tracks')]
@@ -220,10 +279,16 @@ class App:
             snap['profile_epoch']=self.store.get('profile_epoch','0')
         model_dir=self.data_dir/'models';model_dir.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=model_dir) as d:
-            inp=pathlib.Path(d)/'snapshot.json';out=pathlib.Path(d)/'artifact.json';inp.write_text(json.dumps(snap,ensure_ascii=False))
-            run=subprocess.run([sys.executable,str(ROOT/'ml/worker.py'),'build',str(inp),str(out),'--k','100'],cwd=ROOT,capture_output=True,timeout=120)
+            inp=pathlib.Path(d)/'snapshot.json';out=pathlib.Path(d)/'artifact.json';inp.write_text(json.dumps(snap,ensure_ascii=False),encoding='utf-8')
+            cmd=[sys.executable,str(ROOT/'ml/worker.py'),'build',str(inp),str(out),'--k','100']
+            prior_path=os.getenv('MUSICHUB_ML_PRIOR') if not self.demo else None
+            if prior_path:
+                path=pathlib.Path(prior_path).resolve()
+                if path.stat().st_size>16*1024*1024:raise ValueError('ML prior exceeds limit')
+                cmd.extend(('--prior',str(path)))
+            run=subprocess.run(cmd,cwd=ROOT,capture_output=True,timeout=120)
             if run.returncode!=0 or not out.exists() or out.stat().st_size>8*1024*1024:raise ValueError('ML worker failed or artifact exceeded limit')
-            artifact=json.loads(out.read_text());allowed={a['id'] for a in snap['albums']}
+            artifact=json.loads(out.read_text(encoding='utf-8'));allowed={a['id'] for a in snap['albums']}
             if artifact.get('schema_version')!=1 or artifact.get('snapshot_id')!=snap['snapshot_id']:raise ValueError('Invalid ML artifact identity')
             for mode in ('playable','discovery'):
                 for item in artifact.get(mode,[]):
@@ -240,10 +305,7 @@ class App:
         src=str(body.get('source',''));pid=str(body.get('provider_id') or body.get('id') or '');title=str(body.get('title',''));artist=str(body.get('artist',''));album=str(body.get('album',''))
         if src!='musicbrainz' or not pid or not title or any(len(x)>500 for x in (pid,title,artist,album)):raise ValueError('Only permitted MusicBrainz core metadata can be saved here')
         wid='want_'+stable(src,pid)
-        with self.store.db() as c:c.execute('INSERT OR REPLACE INTO external_wishlist VALUES(?,?,?,?,?,?,?,?)',(wid,src,pid,title,artist,album,None,now()))
+        self.imports.save_external(wid,src,pid,title,artist,album)
         return {'id':wid,'ok':True}
-    def wishlist(self):
-        d=self.imports.wishlist();items=d.get('items',[]) if isinstance(d,dict) else d
-        with self.store.db() as c:
-            for x in c.execute('SELECT * FROM external_wishlist ORDER BY created DESC'):items.append(dict(x,sources=[x['source']],status='unmatched'))
-        return {'items':items}
+    def wishlist(self,params=None):
+        return self.imports.wishlist(params)

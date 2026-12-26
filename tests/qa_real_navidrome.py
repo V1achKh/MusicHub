@@ -12,7 +12,9 @@ setup. The player key for the Hub belongs to a different, non-admin test user.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
+import io
 import json
 import os
 import pathlib
@@ -23,10 +25,12 @@ import string
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -79,11 +83,65 @@ def browser_playback(browser_path, hub, token, nd, private_key, title):
     print('PASS: Chrome decoded and played the native Navidrome FLAC through the production web UI.')
 
 
-def run(navidrome, ffmpeg, browser=None):
+def mixed_load(call, sync, stream):
+    """Run realistic, independent HTTP clients against the disposable stack."""
+    gate=threading.Barrier(5,timeout=10)
+    count=10_000
+    score={}
+    csv='artist,title,album,duration_ms\n'+''.join(f'Synthetic {i%101},Fixture {i},Set {i//10},2000\n' for i in range(count))
+    blob=io.BytesIO()
+    with wave.open(blob,'wb') as audio:
+        audio.setparams((1,2,8000,0,'NONE',''))
+        audio.writeframes(bytes(32000))
+    payload=blob.getvalue()
+
+    def import_tracks():
+        data={'provider':'csv','filename':'fixture.csv','content':csv}
+        batch=call('/v1/imports',data=data)
+        result=call('/v1/imports/'+batch['batch_id']+'/commit',data={})
+        assert result['summary']['rows']==count and not result['summary']['ambiguous']
+        assert call('/v1/imports',data=data)['batch_id']==batch['batch_id']
+
+    def upload():
+        uid=call('/v1/uploads',data={'filename':'fixture.wav','size':len(payload)})['id']
+        assert call('/v1/uploads/'+uid+'/content',data=payload,method='PUT')['status']=='validated'
+        assert call('/v1/uploads/'+uid+'/commit',data={'title':'Uploaded silence'})['status']=='awaiting_scan'
+
+    def repeated(operation):
+        elapsed=[]
+        for _ in range(60):
+            at=time.perf_counter()
+            operation()
+            elapsed.append((time.perf_counter()-at)*1000)
+            time.sleep(.025)
+        return {'samples':len(elapsed),'p95_ms':round(sorted(elapsed)[56],2)}
+
+    def check_page():
+        assert len(call('/v1/catalog/tracks?limit=2')['items'])==2
+
+    def measure(name,operation):
+        gate.wait()
+        start=time.perf_counter()
+        samples=operation()
+        score[name]=dict(samples or {},wall_seconds=round(time.perf_counter()-start,3))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        futures=[pool.submit(measure,name,fn) for name,fn in (
+            ('import_10000',import_tracks),('navidrome_sync',sync),('wav_upload',upload),
+            ('flac_stream',lambda:repeated(stream)),('catalog_page',lambda:repeated(check_page)),
+        )]
+        for future in futures:future.result()
+    page=call('/v1/me/collection?limit=50')
+    assert len(page['items'])==50 and page['next_cursor']
+    print('PASS mixed load: '+json.dumps(score,sort_keys=True))
+
+
+def run(navidrome, ffmpeg, browser=None, concurrent_check=False):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def fetch(url, *, data=None, headers=None, raw=False, method=None):
-        request = urllib.request.Request(url, method=method, data=json.dumps(data).encode() if data is not None else None,
+        body = data if isinstance(data,bytes) else (json.dumps(data).encode() if data is not None else None)
+        request = urllib.request.Request(url, method=method, data=body,
                                          headers={"Content-Type": "application/json", **(headers or {})})
         try:
             with opener.open(request, timeout=15) as result:
@@ -200,6 +258,14 @@ def run(navidrome, ffmpeg, browser=None):
         assert stream == (state / "music" / "fixture0.flac").read_bytes(), "Direct stream is not the own fixture"
         if browser:
             browser_playback(browser, hub, token, nd, private_key, titles[0])
+        if concurrent_check:
+            def call(path,**kwargs):return fetch(hub+path,headers=hub_headers,**kwargs)
+            def rescan():
+                result=job(call('/v1/sync',data={}))
+                assert result['tracks']==len(titles)
+            def check_stream():
+                assert fetch(nd+'/rest/stream.view?'+sub_args(id=remote_ids[0]),raw=True)==stream
+            mixed_load(call,rescan,check_stream)
         rec = fetch(hub + "/v1/recommendations", data={"mode": "next", "limit": 2}, headers=hub_headers)
         aid = reference[titles[0]]["album_id"]
         assert any(it["album"]["id"] == aid for it in rec["items"])
@@ -245,9 +311,10 @@ if __name__ == "__main__":
     p.add_argument("--navidrome", required=True, help="Installed official executable, not an URL")
     p.add_argument("--ffmpeg", default="ffmpeg", help="Installed FFmpeg executable")
     p.add_argument("--browser", help="Chromium executable for optional production web playback check (requires Playwright)")
+    p.add_argument("--mixed-load", action="store_true", help="Also exercise concurrent import, catalog sync, upload and stream")
     args = p.parse_args()
     binary = shutil.which(args.navidrome)
     ffmpeg_bin = shutil.which(args.ffmpeg)
     if not binary or not ffmpeg_bin:
         p.error("Verify the Navidrome and ffmpeg executable paths; no installer is bundled.")
-    run(str(pathlib.Path(binary).resolve()), str(pathlib.Path(ffmpeg_bin).resolve()), args.browser)
+    run(str(pathlib.Path(binary).resolve()), str(pathlib.Path(ffmpeg_bin).resolve()), args.browser,args.mixed_load)

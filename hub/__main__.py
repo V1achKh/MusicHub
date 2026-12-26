@@ -77,22 +77,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # Never pass unchecked network URL supplied by HTTP request to remote clients.
             p=[urllib.parse.unquote(x) for x in path.split('/')[1:]]
             if any('/' in x or '\\' in x or len(x)>300 for x in p):raise ValueError('Invalid route ID')
+            # A denied catalog blocks authenticated routes by default. Recovery and
+            # privacy controls remain available, with sync status redacted below.
+            if not ((method,path) in {('POST','/v1/sync'),('GET','/v1/me/history/settings'),
+                                       ('PUT','/v1/me/history/settings'),('DELETE','/v1/me/history')}
+                    or method=='GET' and len(p)==3 and p[:2]==['v1','jobs']):
+                a.ensure_catalog()
             if method=='GET' and len(p)==3 and p[:2]==['v1','catalog'] and p[2] in ('tracks','albums','artists'):
-                a.ensure_catalog();return self.out(a.store.list(p[2],q))
+                return self.out(a.store.list(p[2],q))
             if method=='GET' and len(p)==4 and p[:2]==['v1','artists'] and p[3]=='discography':
-                a.ensure_catalog();al=[x for x in a.store.all_albums() if x['artist_id']==p[2]]
+                al=[x for x in a.store.all_albums() if x['artist_id']==p[2]]
                 if not al:raise KeyError('Artist not found')
                 al.sort(key=lambda x:(x['year'] is None,x['year'] or 99999,x['title'],x['id']));return self.out({'artist':{'id':p[2],'name':al[0]['artist']},'albums':al})
-            if method=='GET' and len(p)==4 and p[:2]==['v1','albums'] and p[3]=='tracks':a.ensure_catalog();return self.out(a.store.album_tracks(p[2]))
-            if method=='GET' and len(p)==3 and p[:2]==['v1','tracks']:a.ensure_catalog();return self.out(a.store.track(p[2]))
+            if method=='GET' and len(p)==4 and p[:2]==['v1','albums'] and p[3]=='tracks':return self.out(a.store.album_tracks(p[2]))
+            if method=='GET' and len(p)==3 and p[:2]==['v1','tracks']:return self.out(a.store.track(p[2]))
             if method=='GET' and len(p)==4 and p[:3]==['v1','demo','audio']:return self.serve_demo(p[3])
             if path=='/v1/sync' and method=='POST':return self.out(a.schedule('sync',{},None),202)
             if path=='/v1/jobs/model-refresh' and method=='POST':return self.out(a.schedule('model',{},None),202)
-            if method=='GET' and len(p)==3 and p[:2]==['v1','jobs']:return self.out(a.store.job(p[2]))
+            if method=='GET' and len(p)==3 and p[:2]==['v1','jobs']:return self.out(a.job_status(p[2]))
             if path=='/v1/models/active' and method=='GET':return self.out(a.store.get('active_model',{'active':False}))
-            if path=='/v1/recommendations' and method=='POST':a.ensure_catalog();return self.out(a.recommend(self.body()))
+            if path=='/v1/recommendations' and method=='POST':return self.out(a.recommend(self.body()))
             if len(p)==4 and p[:2]==['v1','recommendations'] and method=='POST':
-                if p[3]=='publish':a.ensure_catalog();return self.out(a.rec_publish(p[2],self.body()),202)
+                if p[3]=='publish':return self.out(a.rec_publish(p[2],self.body()),202)
                 if p[3]=='feedback':return self.out(a.rec_feedback(p[2],self.body()))
             if len(p)==5 and p[:3]==['v1','me','ratings'] and method in ('GET','PUT'):return self.out(a.rating(p[3],p[4],self.body() if method=='PUT' else None))
             if len(p)==5 and p[:3]==['v1','me','albums'] and p[4]=='progress' and method=='PUT':return self.out(a.progress(p[3],self.body()))
@@ -113,8 +119,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if len(p)==4 and p[3]=='matches' and method=='GET':return self.out(a.imports.matches(p[2]))
                 if len(p)==5 and p[3]=='matches' and method=='PUT':return self.out(a.imports.resolve(p[2],p[4],self.body()))
                 if len(p)==4 and p[3]=='commit' and method=='POST':return self.out(a.imports.commit(p[2]))
-            if path=='/v1/me/collection' and method=='GET':return self.out(a.imports.collection())
-            if path=='/v1/me/wishlist' and method=='GET':return self.out(a.wishlist())
+            if path=='/v1/me/collection' and method=='GET':return self.out(a.imports.collection(q))
+            if path=='/v1/me/wishlist' and method=='GET':return self.out(a.imports.wishlist(q))
             if path=='/v1/me/wishlist' and method=='POST':return self.out(a.external_wishlist(self.body()))
             if path=='/v1/uploads' and method=='POST':return self.out(a.ingest.create(self.body()),201)
             if len(p)>=3 and p[:2]==['v1','uploads']:

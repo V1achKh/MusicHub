@@ -16,7 +16,7 @@ SCHEMA = 1
 VERSION = "local-recs/1.0"
 ALBUM_SOURCES = {"local", "user", "navidrome", "musicbrainz_core", "synthetic"}
 PERSONAL_SOURCES = {"user", "local", "hub", "synthetic"}
-STYLES = ("baseline", "tfidf", "hybrid", "popularity", "random")
+STYLES = ("baseline", "genre", "tfidf", "hybrid", "popularity", "random")
 
 
 def utc(x):
@@ -150,7 +150,7 @@ def build(snapshot, k=3, seed_album=None, method="hybrid", prior=None, seed=7):
     for a,v in votes["album"].items(): positive[a]=max(0.,v)
     excluded_a={str(x) for x in snapshot.get("completed_album_ids",[])}
     excluded_r={str(x) for x in snapshot.get("completed_artist_ids",[])}
-    implicit=collections.Counter(); ids=set()
+    implicit=collections.Counter(); popularity=collections.Counter(); ids=set()
     for e in snapshot.get("events",[]):
         if snapshot.get("history_opt_in") is not True: break
         if not source_ok(e,PERSONAL_SOURCES):
@@ -161,7 +161,9 @@ def build(snapshot, k=3, seed_album=None, method="hybrid", prior=None, seed=7):
         ids.add(eid); aid=str(e.get("album_id",""))
         if aid not in albums: continue
         # These are verified/aggregated hub events, not inferred heartbeat timestamps.
-        if e.get("kind") in {"chosen","completed","replay"}: implicit[aid]+={"chosen":.15,"completed":.08,"replay":.04}[e["kind"]]
+        if e.get("kind") in {"chosen","completed","replay"}:
+            implicit[aid]+={"chosen":.15,"completed":.08,"replay":.04}[e["kind"]]
+            popularity[albums[aid]['artist_id']]+=1
         elif e.get("kind")=="skip" and e.get("manual") is True and e.get("uninterrupted") is True and type(e.get("played_ms")) is int and 0<=e["played_ms"]<20000:
             implicit[aid]-=.03
     if seed_album is not None:
@@ -193,7 +195,7 @@ def build(snapshot, k=3, seed_album=None, method="hybrid", prior=None, seed=7):
         for mb,v in source_artists.items():
             for n,s in prior["neighbors"].get(mb,[]):
                 pn[n]=max(pn.get(n,0.),v*float(s))
-    high=max(pop.values(),default=1)
+    high=max((pop if prior is not None else popularity).values(),default=1)
     groups={"playable":[],"discovery":[]}
     for i,a in albums.items():
         artist=a["artist_id"]; mb=a.get("artist_mbid")
@@ -207,8 +209,11 @@ def build(snapshot, k=3, seed_album=None, method="hybrid", prior=None, seed=7):
         cos=max(0.,dot(pref,vec(a))) if pref and a["genres"] else None
         prior_score=pn.get(mb)
         if method=="baseline": score=base
+        elif method=="genre": score=j or 0.
         elif method=="tfidf": score=cos or 0.
-        elif method=="popularity": score=math.log1p(pop.get(mb,0))/math.log1p(max(1,high))
+        elif method=="popularity":
+            count=pop.get(mb,0) if prior is not None else popularity[artist]
+            score=math.log1p(count)/math.log1p(max(1,high))
         elif method=="random": score=int(tie(seed,i),16)/2**64
         else: score=weighted([(.60,base if any(x is not None for x in (j,y,explicit,weak)) else None),(.15,cos),(.25,prior_score)])
         reasons=[]
@@ -218,7 +223,7 @@ def build(snapshot, k=3, seed_album=None, method="hybrid", prior=None, seed=7):
         if y and y>.5: reasons.append("Близкие годы релизов")
         if weak is not None: reasons.append("Локальная история по согласию")
         if method=="random": reasons=["Случайный контроль"]
-        if method=="popularity": reasons=["Популярность в разрешённой выборке" if mb in pop else "Нет данных о популярности"]
+        if method=="popularity": reasons=["Популярность в разрешённой выборке" if count else "Нет данных о популярности"]
         g="playable" if a["playable"] else "discovery"
         groups[g].append({"album_id":i,"artist_id":artist,"score":round(score,8),"reason":"; ".join(reasons) or "Знакомство: мало данных","source":a["source"],"playable":a["playable"]})
     for g,rows in groups.items():
@@ -330,6 +335,7 @@ def evaluate(bundle_path, k, prior=None):
     cases=cfg.get("cases",[])
     if not cases: raise ValueError("no decided next-album choices")
     previous=None; rowmetrics=collections.defaultdict(list); seen=collections.defaultdict(set)
+    diversity=collections.defaultdict(list); rejected=collections.defaultdict(list)
     artists=collections.defaultdict(set); universe=collections.defaultdict(set); unmapped=collections.Counter()
     for case in cases:
         snapshot=read(root / case["snapshot"]); checked(snapshot)
@@ -338,17 +344,35 @@ def evaluate(bundle_path, k, prior=None):
             raise ValueError("disjoint chronological cases required: snapshot < next choice <= next snapshot")
         previous=chosen_at
         if not source_ok(case,PERSONAL_SOURCES): raise ValueError("test labels must be consented local choices")
+        action=case.get('feedback','selected')
+        if action not in ('selected','completed','like','skip','dislike'):
+            raise ValueError('Unknown evaluation feedback')
         chosen=idstr(case["album_id"])
         allowed={str(a["id"]) for a in snapshot.get("albums",[]) if source_ok(a,ALBUM_SOURCES) and a.get("playable") is (mode=="playable") and (not a.get("known_at") or utc(a["known_at"])<=t)}
         universe[mode].update(allowed)
+        genres={str(a['id']):tags(a) for a in snapshot['albums'] if str(a['id']) in allowed}
         if chosen not in allowed: unmapped[mode]+=1
         for method in STYLES:
             ranked=build(snapshot,k,case.get("seed_album"),method,prior)[mode]
             ids=[a["album_id"] for a in ranked]; key=f"{mode}/{method}"
             seen[key].update(ids); artists[key].update(a["artist_id"] for a in ranked)
             rank=ids.index(chosen)+1 if chosen in ids else None
-            rowmetrics[key].append((int(rank is not None),1/math.log2(1+rank) if rank else 0))
-    return {"schema_version":1,"k":k,"cases":len(cases),"unmapped_targets":dict(unmapped),"metrics":{key:{"n":len(rows),"hit_at_k":sum(v for v,_ in rows)/len(rows),"ndcg_at_k":sum(v for _,v in rows)/len(rows),"catalog_coverage":len(seen[key])/max(1,len(universe[key.split('/')[0]])),"distinct_artists":len(artists[key])} for key,rows in rowmetrics.items()}}
+            if action in ('skip','dislike'):
+                rejected[key].append(bool(rank))
+            else:
+                rowmetrics[key].append((int(rank is not None),1/math.log2(1+rank) if rank else 0))
+            distances=[1-len(a&b)/len(a|b) for a,b in itertools.combinations((genres[i] for i in ids if genres[i]),2)]
+            if distances:diversity[key].append(sum(distances)/len(distances))
+    metrics={}
+    for key in sorted(seen):
+        rows=rowmetrics[key]
+        metrics[key]={"n":len(rows),"hit_at_k":sum(v for v,_ in rows)/len(rows) if rows else None,
+            "ndcg_at_k":sum(v for _,v in rows)/len(rows) if rows else None,
+            "catalog_coverage":len(seen[key])/max(1,len(universe[key.split('/')[0]])),"distinct_artists":len(artists[key]),
+            "genre_diversity_at_k":sum(diversity[key])/len(diversity[key]) if diversity[key] else None,
+            "diversity_cases":len(diversity[key]),"negative_cases":len(rejected[key]),
+            "negative_exposure_at_k":sum(rejected[key])/len(rejected[key]) if rejected[key] else None}
+    return {"schema_version":1,"k":k,"cases":len(cases),"unmapped_targets":dict(unmapped),"metrics":metrics}
 
 
 def main(argv=None):

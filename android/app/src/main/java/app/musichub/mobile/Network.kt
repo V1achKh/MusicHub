@@ -69,7 +69,7 @@ fun officialLink(raw:String):Boolean {
 }
 val http:OkHttpClient=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS).readTimeout(35,TimeUnit.SECONDS)
     .writeTimeout(180,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
-class HTTPError(val status:Int):IOException("HTTP "+status)
+class HTTPError(val status:Int,val code:String=""):IOException("HTTP "+status)
 class Api(val profile:Profile) {
     fun hub(path:String):HttpUrl {
         require(path.startsWith("/v1/") && !path.contains("..") && !path.contains("?") && !path.contains("#"))
@@ -80,8 +80,13 @@ class Api(val profile:Profile) {
         val body=payload ?: data?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType())
         val req=Request.Builder().url(url).header("Authorization","Bearer "+profile.token).method(method,body).build()
         return http.newCall(req).execute().use { r ->
-            if(!r.isSuccessful) throw HTTPError(r.code)
-            val s=r.body?.string().orEmpty(); if(s.isBlank()) JSONObject() else JSONObject(s)
+            if(!r.isSuccessful) {
+                val code=runCatching{JSONObject(r.peekBody(2048).string()).str("code")}.getOrDefault("")
+                throw HTTPError(r.code,code)
+            }
+            val s=r.body?.string().orEmpty()
+            try { if(s.isBlank()) JSONObject() else JSONObject(s) }
+            catch(e:org.json.JSONException){throw IOException("Invalid Hub response",e)}
         }
     }
     fun verifyNavidrome() {

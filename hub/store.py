@@ -1,8 +1,13 @@
 import base64, json, sqlite3, threading, time, unicodedata, re, hashlib, uuid
 from contextlib import contextmanager
 from pathlib import Path
+from imports import normalized
 
 TRACK_COLUMNS = ('id','title','artist','artist_id','album','album_id','year','genre','duration','disc','track','navidrome_id','available','local_path','sha256','cover_art')
+ALBUMS_SQL = """SELECT t.album_id id,t.album title,t.artist,t.artist_id,MIN(t.year) year,t.genre,
+    COUNT(*) track_count,SUM(t.available) available_count,p.status progress,r.value rating
+    FROM tracks t LEFT JOIN progress p ON t.album_id=p.album_id
+    LEFT JOIN ratings r ON r.entity_kind='album' AND r.entity_id=t.album_id"""
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY,title TEXT NOT NULL,artist TEXT,artist_id TEXT,album TEXT,album_id TEXT,year INTEGER,genre TEXT,duration INTEGER,disc INTEGER,track INTEGER,navidrome_id TEXT,available INTEGER NOT NULL DEFAULT 1,local_path TEXT,sha256 TEXT,cover_art TEXT,missing_count INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS tracks_remote ON tracks(navidrome_id) WHERE navidrome_id IS NOT NULL;
@@ -65,8 +70,7 @@ class Store:
     @contextmanager
     def db(self):
         with self.lock:
-            c=sqlite3.connect(self.path,timeout=10)
-            c.row_factory=sqlite3.Row
+            c=self._connect()
             try:
                 c.execute('PRAGMA foreign_keys=ON');c.execute('PRAGMA busy_timeout=10000');c.execute('PRAGMA journal_mode=WAL')
                 yield c
@@ -74,8 +78,22 @@ class Store:
             except BaseException:
                 c.rollback();raise
             finally:c.close()
+    def _connect(self):
+        c=sqlite3.connect(self.path,timeout=10)
+        c.row_factory=sqlite3.Row
+        c.create_function('mh_normalize',1,normalized,deterministic=True)
+        return c
+    @contextmanager
+    def read(self):
+        c=self._connect()
+        try:
+            c.execute('PRAGMA query_only=ON')
+            c.execute('BEGIN')
+            yield c
+        finally:
+            c.close()
     def get(self,key,default=None):
-        with self.db() as c:
+        with self.read() as c:
             row=c.execute('SELECT value FROM settings WHERE key=?',(key,)).fetchone()
             if row:
                 try:return json.loads(row[0])
@@ -83,10 +101,13 @@ class Store:
             return default
     def set(self,key,value):
         with self.db() as c:c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',(key,json.dumps(value)))
+    @staticmethod
+    def bump_in(c):
+        c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('catalog_version',json.dumps(str(uuid.uuid4()))))
+        c.execute("DELETE FROM settings WHERE key='active_model'")
     def bump(self):
         with self.db() as c:
-            c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('catalog_version',json.dumps(str(uuid.uuid4()))))
-            c.execute("DELETE FROM settings WHERE key='active_model'")
+            self.bump_in(c)
     def upsert_track(self,c,track):
         t={k:track.get(k) for k in TRACK_COLUMNS};t['title']=t['title'] or 'Untitled';t['available']=int(track.get('available',True));t['disc']=t['disc'] or 1;t['track']=t['track'] or 0
         sql='INSERT INTO tracks('+','.join(TRACK_COLUMNS)+') VALUES('+','.join('?'*len(TRACK_COLUMNS))+') ON CONFLICT(id) DO UPDATE SET '+','.join(k+'=excluded.'+k for k in TRACK_COLUMNS if k!='id')+',missing_count=0 WHERE tracks.missing_count!=0 OR '+ ' OR '.join('tracks.'+k+' IS NOT excluded.'+k for k in TRACK_COLUMNS if k!='id')
@@ -94,7 +115,7 @@ class Store:
     def track_dict(self,row):
         d=dict(row);d.pop('local_path',None);d.pop('sha256',None);d.pop('missing_count',None);d['available']=bool(d.get('available'));d['local']=True;return d
     def track(self,tid):
-        with self.db() as c:
+        with self.read() as c:
             row=c.execute('SELECT * FROM tracks WHERE id=?',(tid,)).fetchone()
         if row is None:raise KeyError('Track not found')
         return self.track_dict(row)
@@ -117,14 +138,16 @@ class Store:
         if params.get('available')=='true':filters.append('t.available=1')
         return (' WHERE '+' AND '.join(filters)) if filters else '',values
     def list(self,kind,params):
-        sig=stable(kind,json.dumps({k:v for k,v in params.items() if k not in ('cursor','limit')},sort_keys=True),self.get('catalog_version','0'))
-        limit=min(100,max(1,int(params.get('limit',50))));offset=decode_cursor(params.get('cursor',''),sig);where,vals=self._where(params)
-        with self.db() as c:
+        limit=min(100,max(1,int(params.get('limit',50))));where,vals=self._where(params)
+        with self.read() as c:
+            version=c.execute("SELECT value FROM settings WHERE key='catalog_version'").fetchone()
+            sig=stable(kind,json.dumps({k:v for k,v in params.items() if k not in ('cursor','limit')},sort_keys=True),version[0] if version else '')
+            offset=decode_cursor(params.get('cursor',''),sig)
             if kind=='tracks':
                 base='SELECT t.* FROM tracks t'+where
                 order=' ORDER BY t.artist COLLATE NOCASE,t.album COLLATE NOCASE,t.disc,t.track,t.id'
             elif kind=='albums':
-                base='''SELECT t.album_id id,t.album title,t.artist,t.artist_id,MIN(t.year) year,t.genre,COUNT(*) track_count,SUM(t.available) available_count,p.status progress,r.value rating FROM tracks t LEFT JOIN progress p ON t.album_id=p.album_id LEFT JOIN ratings r ON r.entity_kind='album' AND r.entity_id=t.album_id'''+where+' GROUP BY t.album_id'
+                base=ALBUMS_SQL+where+' GROUP BY t.album_id'
                 order=' ORDER BY artist COLLATE NOCASE,year IS NULL,year,title COLLATE NOCASE,id'
             elif kind=='artists':
                 base='SELECT t.artist_id id,t.artist name,COUNT(DISTINCT t.album_id) album_count FROM tracks t'+where+' GROUP BY t.artist_id'
@@ -134,12 +157,13 @@ class Store:
             rows=c.execute(base+order+' LIMIT ? OFFSET ?',vals+[limit,offset]).fetchall()
         return {'items':[self.track_dict(row) if kind=='tracks' else dict(row) for row in rows],'total':count,'next_cursor':encode_cursor(offset+limit,sig) if offset+limit<count else None}
     def album_tracks(self,aid):
-        with self.db() as c:rows=c.execute('SELECT * FROM tracks WHERE album_id=? ORDER BY disc,track,id',(aid,)).fetchall()
-        if not rows:raise KeyError('Album not found')
-        album=next((x for x in self.all_albums() if x['id']==aid),None)
+        with self.read() as c:
+            rows=c.execute('SELECT * FROM tracks WHERE album_id=? ORDER BY disc,track,id',(aid,)).fetchall()
+            if not rows:raise KeyError('Album not found')
+            album=dict(c.execute(ALBUMS_SQL+' WHERE t.album_id=? GROUP BY t.album_id',(aid,)).fetchone())
         return {'items':[self.track_dict(row) for row in rows],'album':album}
     def all_albums(self):
-        with self.db() as c:rows=c.execute("SELECT t.album_id id,t.album title,t.artist,t.artist_id,MIN(t.year) year,t.genre,COUNT(*) track_count,SUM(t.available) available_count,p.status progress,r.value rating FROM tracks t LEFT JOIN progress p ON t.album_id=p.album_id LEFT JOIN ratings r ON r.entity_kind='album' AND r.entity_id=t.album_id GROUP BY t.album_id ORDER BY t.album_id").fetchall()
+        with self.read() as c:rows=c.execute(ALBUMS_SQL+' GROUP BY t.album_id ORDER BY t.album_id').fetchall()
         return [dict(row) for row in rows]
     def demo_seed(self):
         with self.db() as c:
@@ -149,7 +173,7 @@ class Store:
                 for i in range(1,5):self.upsert_track(c,dict(id=aid+'t'+str(i),title='Test Signal '+str(i),artist=artist,artist_id=arid,album=title,album_id=aid,year=year,genre=genre,duration=8,disc=1 if i<=2 else 2,track=i if i<=2 else i-2,available=True))
         self.bump()
     def job(self,jid):
-        with self.db() as c:row=c.execute('SELECT * FROM jobs WHERE id=?',(jid,)).fetchone()
+        with self.read() as c:row=c.execute('SELECT * FROM jobs WHERE id=?',(jid,)).fetchone()
         if not row:raise KeyError('Job not found')
         d=dict(row);d['result']=json.loads(d['result']) if d['result'] else None;d.pop('details',None);d.pop('job_key',None);return d
     def jobs_create(self,kind,details,key=None):

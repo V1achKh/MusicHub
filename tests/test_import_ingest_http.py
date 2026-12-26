@@ -44,6 +44,8 @@ class EntryPointTests(unittest.TestCase):
                 self.assertEqual(call("/v1/uploads/"+uid+"/content",data,"PUT")["status"],"validated")
                 t=call("/v1/uploads/"+uid+"/commit",{"artist":"Example","album":"Fixture","title":"Silence"})
                 self.assertTrue(t["demo_local_playable"]);self.assertEqual(call("/v1/demo/audio/"+t["track_id"],raw=True),data)
+                deadline=time.monotonic()+5
+                while call("/v1/me/wishlist")["items"] and time.monotonic()<deadline:time.sleep(.05)
                 self.assertEqual(call("/v1/me/wishlist")["items"],[])
                 self.assertEqual(call("/v1/me/collection")["items"][0]["track_id"],t["track_id"])
                 with self.assertRaises(HTTPError) as err:call("/v1/acquisitions/preview",{"source_id":"demo","asset_id":"test","permission_id":"test"})

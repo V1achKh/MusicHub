@@ -20,6 +20,13 @@ class Persistence(unittest.TestCase):
         self.a.rating("album","a2",{"value":1})
         self.assertIsNone(self.a.store.get("active_model"))
         self.assertNotIn("a2",[x["album"]["id"] for x in self.a.recommend({"mode":"next","limit":20})["items"]])
+    def test_non_ascii_model_exchange_and_seed(self):
+        with self.a.store.db() as c:
+            c.execute("UPDATE tracks SET artist=?,album=? WHERE album_id='a2'",('Исполнитель','日本語'))
+        self.a.rating('album','a2',{'value':5})
+        self.a.build_model('fixture')
+        items=self.a.recommend({'seed_album_id':'a1','mode':'next','limit':5})['items']
+        self.assertTrue(any('локальная пакетная модель' in row['reason'] for row in items))
     def test_erase_mid_build_never_reactivates(self):
         original=subprocess.run
         def delayed(*args,**kwargs):

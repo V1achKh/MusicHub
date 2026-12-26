@@ -105,9 +105,15 @@ class Integration(unittest.TestCase):
         b=ROOT/"ml"/"examples"/"replay.json"
         report=w.evaluate(b,3)
         self.assertEqual(report["metrics"]["playable/hybrid"]["hit_at_k"],1)
+        self.assertIn("genre_diversity_at_k",report["metrics"]["playable/genre"])
         case=w.read(b)["cases"][0];case["snapshot"]=str(FIX)
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"bundle.json"
+            w.save(p,{"schema_version":1,"cases":[dict(case,feedback="dislike")]})
+            negative=w.evaluate(p,3)["metrics"]["playable/hybrid"]
+            self.assertEqual(negative["negative_cases"],1)
+            self.assertEqual(negative["negative_exposure_at_k"],1)
+            self.assertIsNone(negative["hit_at_k"])
             for bad in [dict(case,chosen_at=THEN),dict(case,source="yandex")]:
                 w.save(p,{"schema_version":1,"cases":[bad]})
                 with self.assertRaises(ValueError):w.evaluate(p,3)

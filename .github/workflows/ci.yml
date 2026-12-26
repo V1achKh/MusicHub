@@ -1,0 +1,72 @@
+name: MusicHub CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  hub:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cryptography numpy
+      - run: python -B -m unittest discover -s tests -v
+      - run: python -B -m unittest providers.test_metadata -v
+      - run: python -B -m unittest discover -s ml/tests -v
+        env:
+          PYTHONUTF8: '0'
+          PYTHONCOERCECLOCALE: '0'
+          LC_ALL: C
+      - run: python -B android/qa/api_contract.py
+      - run: python -B bench/test_fixture.py
+      - name: Linux Navidrome integration with mixed load
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          mkdir -p "$RUNNER_TEMP/navidrome"
+          curl --fail --silent --show-error --location 'https://github.com/navidrome/navidrome/releases/download/v0.66.0/navidrome_0.66.0_linux_amd64.tar.gz' -o "$RUNNER_TEMP/navidrome.tar.gz"
+          echo "97e01f314a3539e3a9d6d5872180a41a51aa1de027aa9ba336fb7bedd0a9d916  $RUNNER_TEMP/navidrome.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/navidrome.tar.gz" -C "$RUNNER_TEMP/navidrome"
+          python -B tests/qa_real_navidrome.py --navidrome "$RUNNER_TEMP/navidrome/navidrome" --mixed-load
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: node --check web/app.js
+      - name: Browser smoke against disposable Hub
+        run: |
+          python -B -m hub --demo --data-dir "$RUNNER_TEMP/hub" --port 18080 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/v1/health
+          python -B docs/web-smoke.py http://127.0.0.1:18080
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease

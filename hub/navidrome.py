@@ -121,8 +121,10 @@ class Navidrome:
                             for field in ('title','artist','artist_id','album','album_id','year','genre','disc','track'): t[field]=existing[field]
                     store.upsert_track(c,t);updated+=1
                 c.execute('UPDATE tracks SET missing_count=missing_count+1 WHERE navidrome_id IS NOT NULL AND navidrome_id NOT IN (SELECT remote_id FROM sync_stage WHERE run_id=?)',(run,))
-                c.execute('UPDATE tracks SET available=0 WHERE navidrome_id IS NOT NULL AND missing_count>=2');c.execute('DELETE FROM sync_stage WHERE run_id=?',(run,))
-            store.set('nav_access','ok');store.bump();progress(100)
+                c.execute('UPDATE tracks SET available=0 WHERE navidrome_id IS NOT NULL AND missing_count>=2 AND available!=0');c.execute('DELETE FROM sync_stage WHERE run_id=?',(run,))
+                c.execute("INSERT OR REPLACE INTO settings VALUES('nav_access',?)",(json.dumps('ok'),))
+                store.bump_in(c)
+            progress(100)
             return {'tracks':seen,'updated':updated}
         except RemoteError as e:
             if e.code=='access_denied':store.set('nav_access','denied')

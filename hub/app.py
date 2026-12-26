@@ -1,5 +1,6 @@
 import json, os, sys, time, threading, queue, uuid, subprocess, tempfile, hashlib, pathlib, re, math, hmac
 from datetime import datetime, timezone
+from . import __version__
 from .store import Store,now,stable,norm
 from .navidrome import Navidrome,RemoteError
 from .imports import ImportService
@@ -25,7 +26,7 @@ class App:
             for row in c.execute("SELECT id FROM jobs WHERE status='queued'"):self.q.put(row[0])
         self.worker.start()
     def close(self):self.stop_event.set();self.q.put(None);self.worker.join(timeout=3)
-    def health(self):return {'status':'ok','demo':self.demo,'version':'0.1.0'}
+    def health(self):return {'status':'ok','demo':self.demo,'version':__version__}
     def config(self):return {'demo':self.demo,'navidrome_configured':self.nd.configured,'upload_max_bytes':self.max_upload,'acquisition_enabled':bool(getattr(self.ingest,'acquisition_enabled',False))}
     def ensure_catalog(self):
         if not self.demo and self.store.get('nav_access')=='denied':raise RemoteError('Catalog locked after Navidrome access was revoked; reauthorize and sync',code='access_denied',status=403)
